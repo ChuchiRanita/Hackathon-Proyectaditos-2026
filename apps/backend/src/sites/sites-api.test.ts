@@ -1,20 +1,35 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { after, before, test } from "node:test";
+import Database from "better-sqlite3";
 import type { Server } from "node:http";
 import type { Site, SiteStats } from "./site-types";
 
 let server: Server;
 let baseUrl: string;
 let closeDatabase: () => void;
+let testDatabase: typeof import("../config/database")["database"];
+let createVerificationService: typeof import("./verification-service")["createVerificationService"];
+let createDemoService: typeof import("./demo-service")["createDemoService"];
+let readDemoConfig: typeof import("./demo-service")["readDemoConfig"];
+let runMigrations: typeof import("../config/migrations")["runMigrations"];
 
 before(async () => {
   process.env.SQLITE_DATABASE_PATH = ":memory:";
-  const [{ app }, { database }] = await Promise.all([
+  const [{ app }, databaseModule, verificationModule, demoModule, migrationModule] = await Promise.all([
     import("../app"),
-    import("../config/database")
+    import("../config/database"),
+    import("./verification-service"),
+    import("./demo-service"),
+    import("../config/migrations")
   ]);
-  closeDatabase = () => database.close();
+  testDatabase = databaseModule.database;
+  createVerificationService = verificationModule.createVerificationService;
+  createDemoService = demoModule.createDemoService;
+  readDemoConfig = demoModule.readDemoConfig;
+  runMigrations = migrationModule.runMigrations;
+  closeDatabase = () => testDatabase.close();
   server = app.listen(0);
   await once(server, "listening");
 
@@ -36,6 +51,27 @@ async function postSite(input: Record<string, unknown>): Promise<Response> {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input)
   });
+}
+
+let fixtureSequence = 0;
+
+async function createFixtureSite(
+  url?: string,
+  environment: "production" | "testing" | "development" = "production"
+): Promise<Site> {
+  fixtureSequence += 1;
+  const response = await postSite({
+    name: `Verification fixture ${fixtureSequence}`,
+    url: url ?? `https://verification-${fixtureSequence}.example.com`,
+    environment,
+    description: "Test fixture"
+  });
+  assert.equal(response.status, 201);
+  return (await response.json()) as Site;
+}
+
+async function removeFixtureSite(site: Site): Promise<void> {
+  testDatabase.prepare("DELETE FROM sites WHERE id = ?").run(site.id);
 }
 
 test("CRUD de sitios, búsqueda, estados y resumen", async () => {
@@ -158,4 +194,430 @@ test("valida HTTPS, HTTP local, credenciales y entorno", async () => {
     method: "DELETE"
   });
   assert.equal(deleteResponse.status, 204);
+});
+
+test("crea tokens de 32 bytes y persiste únicamente su hash", async () => {
+  const site = await createFixtureSite();
+  const verification = createVerificationService();
+  const challenge = verification.createChallenge(site.id);
+  const stored = testDatabase
+    .prepare("SELECT token_hash FROM site_verification_challenges WHERE site_id = ?")
+    .get(site.id) as { token_hash: string };
+  const token = challenge.value.slice("qro-sentinel-verification=".length);
+
+  assert.equal(Buffer.from(token, "base64url").length, 32);
+  assert.equal(
+    challenge.hostname,
+    `_qro-sentinel-verification.${site.domain}`
+  );
+  assert.equal(
+    challenge.value,
+    `qro-sentinel-verification=${token}`
+  );
+  assert.equal(
+    stored.token_hash,
+    createHash("sha256").update(token).digest("hex")
+  );
+  assert.equal(stored.token_hash.includes(token), false);
+  assert.equal(
+    verification.getState(site.id).status,
+    "waiting_dns"
+  );
+  await removeFixtureSite(site);
+});
+
+test("verifica un token TXT correcto dividido en fragmentos", async () => {
+  const site = await createFixtureSite();
+  let queriedHostname = "";
+  let recordValue = "";
+  const verification = createVerificationService(async (hostname) => {
+    queriedHostname = hostname;
+    return [[recordValue.slice(0, 14), recordValue.slice(14)]];
+  });
+  const challenge = verification.createChallenge(site.id);
+  recordValue = challenge.value;
+
+  const result = await verification.verify(site.id);
+  const updatedSite = testDatabase
+    .prepare("SELECT * FROM sites WHERE id = ?")
+    .get(site.id) as Site;
+
+  assert.equal(queriedHostname, challenge.hostname);
+  assert.equal(result.status, "verified");
+  assert.equal(updatedSite.verification_status, "verified");
+  assert.equal(updatedSite.verification_method, "dns_txt");
+  assert.equal(updatedSite.verified_hostname, site.domain);
+  assert.ok(updatedSite.verified_at);
+  assert.equal(updatedSite.status, "active");
+  assert.equal(
+    testDatabase
+      .prepare("SELECT 1 FROM site_verification_challenges WHERE site_id = ?")
+      .get(site.id),
+    undefined
+  );
+  await removeFixtureSite(site);
+});
+
+test("rechaza un TXT con token incorrecto y conserva el límite de intentos", async () => {
+  const site = await createFixtureSite();
+  const verification = createVerificationService(async () => [
+    [`qro-sentinel-verification=${"A".repeat(43)}`]
+  ]);
+  verification.createChallenge(site.id);
+
+  const result = await verification.verify(site.id);
+  assert.equal(result.status, "error");
+  assert.match(result.message, /no coincide/i);
+  assert.equal(verification.getState(site.id).status, "error");
+  assert.equal(
+    (testDatabase
+      .prepare("SELECT attempts FROM site_verification_challenges WHERE site_id = ?")
+      .get(site.id) as { attempts: number }).attempts,
+    1
+  );
+  await removeFixtureSite(site);
+});
+
+test("no consulta DNS cuando el desafío ya expiró", async () => {
+  const site = await createFixtureSite();
+  let dnsCalls = 0;
+  const verification = createVerificationService(async () => {
+    dnsCalls += 1;
+    return [];
+  });
+  const firstChallenge = verification.createChallenge(site.id);
+  testDatabase
+    .prepare("UPDATE site_verification_challenges SET expires_at = ? WHERE site_id = ?")
+    .run(new Date(Date.now() - 1000).toISOString(), site.id);
+
+  const result = await verification.verify(site.id);
+  assert.equal(result.status, "expired");
+  assert.equal(dnsCalls, 0);
+  assert.equal(verification.getState(site.id).status, "expired");
+  const replacement = verification.createChallenge(site.id);
+  assert.notEqual(replacement.value, firstChallenge.value);
+  assert.equal(verification.getState(site.id).status, "waiting_dns");
+  await removeFixtureSite(site);
+});
+
+test("informa que el registro TXT todavía no se encuentra", async () => {
+  const site = await createFixtureSite();
+  const verification = createVerificationService(async () => {
+    throw Object.assign(new Error("no DNS record"), { code: "ENODATA" });
+  });
+  verification.createChallenge(site.id);
+
+  const result = await verification.verify(site.id);
+  assert.equal(result.status, "pending");
+  assert.match(result.message, /propagación DNS/i);
+  await removeFixtureSite(site);
+});
+
+test("responde con error genérico ante fallos internos del resolver", async () => {
+  const site = await createFixtureSite();
+  const verification = createVerificationService(async () => {
+    throw Object.assign(new Error("resolver internal detail"), {
+      code: "ETIMEOUT"
+    });
+  });
+  verification.createChallenge(site.id);
+
+  await assert.rejects(
+    verification.verify(site.id),
+    (error: unknown) =>
+      typeof error === "object" &&
+      error !== null &&
+      "statusCode" in error &&
+      error.statusCode === 503 &&
+      "message" in error &&
+      error.message === "No se pudo consultar DNS. Inténtalo de nuevo más tarde."
+  );
+  await removeFixtureSite(site);
+});
+
+test("rechaza IP locales para verificación DNS pública", async () => {
+  const site = await createFixtureSite(
+    "https://127.0.0.1",
+    "development"
+  );
+  const verification = createVerificationService();
+
+  assert.throws(
+    () => verification.createChallenge(site.id),
+    (error: unknown) =>
+      typeof error === "object" &&
+      error !== null &&
+      "statusCode" in error &&
+      error.statusCode === 400
+  );
+  await removeFixtureSite(site);
+});
+
+test("no acepta un token generado para otro sitio", async () => {
+  const firstSite = await createFixtureSite();
+  const secondSite = await createFixtureSite();
+  let firstSiteValue = "";
+  const verification = createVerificationService(async () => [[firstSiteValue]]);
+  firstSiteValue = verification.createChallenge(firstSite.id).value;
+  verification.createChallenge(secondSite.id);
+
+  const result = await verification.verify(secondSite.id);
+  assert.equal(result.status, "error");
+  assert.equal(
+    (testDatabase
+      .prepare("SELECT verification_status FROM sites WHERE id = ?")
+      .get(secondSite.id) as { verification_status: string }).verification_status,
+    "error"
+  );
+  await removeFixtureSite(firstSite);
+  await removeFixtureSite(secondSite);
+});
+
+test("un cambio de URL invalida la verificación DNS existente", async () => {
+  const site = await createFixtureSite();
+  let verificationValue = "";
+  const verification = createVerificationService(async () => [[verificationValue]]);
+  const challenge = verification.createChallenge(site.id);
+  verificationValue = challenge.value;
+  const verified = await verification.verify(site.id);
+  assert.equal(verified.status, "verified");
+
+  const metadataUpdateResponse = await fetch(
+    `${baseUrl}/api/sites/${encodeURIComponent(site.id)}`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: `${site.name} actualizado`,
+        url: site.url,
+        environment: site.environment,
+        description: site.description
+      })
+    }
+  );
+  assert.equal(metadataUpdateResponse.status, 200);
+  assert.equal(
+    ((await metadataUpdateResponse.json()) as Site).verification_status,
+    "verified"
+  );
+
+  const updateResponse = await fetch(
+    `${baseUrl}/api/sites/${encodeURIComponent(site.id)}`,
+    {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: site.name,
+        url: `https://changed-${fixtureSequence}.example.net`,
+        environment: site.environment,
+        description: site.description
+      })
+    }
+  );
+  assert.equal(updateResponse.status, 200);
+  const updated = (await updateResponse.json()) as Site;
+
+  assert.equal(updated.verification_status, "pending");
+  assert.equal(updated.status, "pending_verification");
+  assert.equal(updated.verified_at, null);
+  assert.equal(updated.verification_method, null);
+  assert.equal(updated.verified_hostname, null);
+  assert.equal(verification.getState(site.id).status, "pending");
+  await removeFixtureSite(updated);
+});
+
+test("bloquea verificaciones después de cinco intentos", async () => {
+  const site = await createFixtureSite();
+  const verification = createVerificationService(async () => [
+    [`qro-sentinel-verification=${"B".repeat(43)}`]
+  ]);
+  verification.createChallenge(site.id);
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    await verification.verify(site.id);
+  }
+
+  assert.equal(verification.getState(site.id).status, "error");
+  await assert.rejects(
+    verification.verify(site.id),
+    (error: unknown) =>
+      typeof error === "object" &&
+      error !== null &&
+      "statusCode" in error &&
+      error.statusCode === 429
+  );
+  await removeFixtureSite(site);
+});
+
+test("el modo demo habilita solo destinos locales exactos", async () => {
+  const config = readDemoConfig({
+    SENTINEL_DEMO_MODE: "true",
+    SENTINEL_DEMO_TARGETS:
+      "http://localhost:5173,http://127.0.0.1:5173"
+  });
+  const demo = createDemoService(config);
+  const site = await createFixtureSite(
+    "http://localhost:5173",
+    "development"
+  );
+  const unauthorizedLocalSite = await createFixtureSite(
+    "http://127.0.0.1:5174",
+    "development"
+  );
+
+  assert.deepEqual(demo.getState(site.id), {
+    mode_enabled: true,
+    eligible: true,
+    demo_only: false
+  });
+  const enabled = demo.enable(site.id);
+  assert.equal(enabled.status, "demo_only");
+  assert.equal(enabled.verification_status, "pending");
+  assert.equal(demo.getState(site.id).demo_only, true);
+  assert.equal(demo.getState(unauthorizedLocalSite.id).eligible, false);
+  assert.throws(
+    () => demo.enable(unauthorizedLocalSite.id),
+    (error: unknown) =>
+      typeof error === "object" &&
+      error !== null &&
+      "statusCode" in error &&
+      error.statusCode === 403
+  );
+  assert.equal(demo.disable(site.id).status, "pending_verification");
+  await removeFixtureSite(site);
+  await removeFixtureSite(unauthorizedLocalSite);
+});
+
+test("el modo demo deshabilitado no permite habilitar sitios", async () => {
+  const demo = createDemoService(
+    readDemoConfig({
+      SENTINEL_DEMO_MODE: "false",
+      SENTINEL_DEMO_TARGETS: "http://localhost:5173"
+    })
+  );
+  const site = await createFixtureSite(
+    "http://localhost:5173",
+    "development"
+  );
+
+  assert.deepEqual(demo.getState(site.id), {
+    mode_enabled: false,
+    eligible: false,
+    demo_only: false
+  });
+  assert.throws(
+    () => demo.enable(site.id),
+    (error: unknown) =>
+      typeof error === "object" &&
+      error !== null &&
+      "statusCode" in error &&
+      error.statusCode === 403
+  );
+  await removeFixtureSite(site);
+});
+
+test("rechaza habilitar el modo demo en producción", () => {
+  assert.throws(
+    () =>
+      readDemoConfig({
+        NODE_ENV: "production",
+        SENTINEL_DEMO_MODE: "true",
+        SENTINEL_DEMO_TARGETS: "http://localhost:5173"
+      }),
+    /habilitarse en producción/i
+  );
+});
+
+test("limita la generación de desafíos por cliente", async () => {
+  const site = await createFixtureSite();
+
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const response = await fetch(
+      `${baseUrl}/api/sites/${encodeURIComponent(site.id)}/verification/challenge`,
+      attempt === 0
+        ? {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ hostname: "attacker.invalid" })
+          }
+        : { method: "POST" }
+    );
+    assert.equal(response.status, 201);
+    if (attempt === 0) {
+      const challenge = (await response.json()) as { hostname: string };
+      assert.equal(
+        challenge.hostname,
+        `_qro-sentinel-verification.${site.domain}`
+      );
+    }
+  }
+
+  const limitedResponse = await fetch(
+    `${baseUrl}/api/sites/${encodeURIComponent(site.id)}/verification/challenge`,
+    { method: "POST" }
+  );
+  assert.equal(limitedResponse.status, 429);
+  await removeFixtureSite(site);
+});
+
+test("migra el esquema anterior sin perder sus registros", () => {
+  const legacyDatabase = new Database(":memory:");
+  legacyDatabase.exec(`
+    CREATE TABLE sites (
+      id TEXT PRIMARY KEY NOT NULL,
+      name TEXT NOT NULL CHECK (length(trim(name)) > 0),
+      url TEXT NOT NULL UNIQUE,
+      domain TEXT NOT NULL UNIQUE,
+      environment TEXT NOT NULL CHECK (environment IN ('production', 'testing', 'development')),
+      description TEXT,
+      status TEXT NOT NULL CHECK (status IN ('pending_verification', 'active', 'paused', 'configuration_error')),
+      verification_status TEXT NOT NULL CHECK (verification_status IN ('pending', 'verified', 'error')),
+      created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      last_scan_at TEXT
+    );
+    INSERT INTO sites VALUES (
+      'legacy-site', 'Sitio existente', 'https://legacy.example.com/',
+      'legacy.example.com', 'production', NULL, 'pending_verification',
+      'pending', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', NULL
+    );
+    INSERT INTO sites VALUES (
+      'legacy-verified-site', 'Verificación antigua',
+      'https://legacy-verified.example.com/',
+      'legacy-verified.example.com', 'production', NULL, 'active',
+      'verified', '2026-01-02T00:00:00.000Z', '2026-01-02T00:00:00.000Z', NULL
+    );
+    INSERT INTO sites VALUES (
+      'legacy-active-site', 'Activo sin verificación',
+      'https://legacy-active.example.com/',
+      'legacy-active.example.com', 'production', NULL, 'active',
+      'pending', '2026-01-03T00:00:00.000Z', '2026-01-03T00:00:00.000Z', NULL
+    );
+  `);
+
+  runMigrations(legacyDatabase);
+  const migratedSite = legacyDatabase
+    .prepare("SELECT * FROM sites WHERE id = 'legacy-site'")
+    .get() as Site;
+  const legacyVerifiedSite = legacyDatabase
+    .prepare("SELECT * FROM sites WHERE id = 'legacy-verified-site'")
+    .get() as Site;
+  const legacyActiveSite = legacyDatabase
+    .prepare("SELECT * FROM sites WHERE id = 'legacy-active-site'")
+    .get() as Site;
+  const migrationCount = legacyDatabase
+    .prepare("SELECT COUNT(*) AS count FROM schema_migrations")
+    .get() as { count: number };
+
+  assert.equal(migratedSite.name, "Sitio existente");
+  assert.equal(migratedSite.verification_status, "pending");
+  assert.equal(migratedSite.verified_at, null);
+  assert.equal(migratedSite.status, "pending_verification");
+  assert.equal(legacyVerifiedSite.verification_status, "pending");
+  assert.equal(legacyVerifiedSite.status, "pending_verification");
+  assert.equal(legacyVerifiedSite.verification_method, null);
+  assert.equal(legacyActiveSite.status, "pending_verification");
+  assert.equal(legacyActiveSite.verification_status, "pending");
+  assert.equal(migrationCount.count, 3);
+  legacyDatabase.close();
 });

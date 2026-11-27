@@ -1,21 +1,10 @@
-import { isIP } from "node:net";
 import { ApiError } from "../errors/api-error";
+import { isLocalHost } from "./domain-utils";
 import { siteEnvironments, type SiteEnvironment, type SiteInput } from "./site-types";
 
 const maximumNameLength = 150;
 const maximumUrlLength = 2048;
 const maximumDescriptionLength = 2000;
-
-function isLocalHost(hostname: string): boolean {
-  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
-
-  return (
-    host === "localhost" ||
-    host.endsWith(".localhost") ||
-    host === "::1" ||
-    (isIP(host) === 4 && host.startsWith("127."))
-  );
-}
 
 function readEnvironment(value: unknown): SiteEnvironment {
   if (

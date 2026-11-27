@@ -70,22 +70,62 @@ export function createSite(input: SiteInput): Site {
 
 export function updateSite(id: string, input: SiteInput): Site | undefined {
   const now = new Date().toISOString();
+  const currentSite = getSiteById(id);
+  if (!currentSite) return undefined;
+  const invalidateVerification =
+    currentSite.url !== input.url || currentSite.domain !== input.domain;
 
-  const result = database
-    .prepare(
-      `UPDATE sites
-       SET name = ?, url = ?, domain = ?, environment = ?, description = ?, updated_at = ?
-       WHERE id = ?`
-    )
-    .run(
-      input.name,
-      input.url,
-      input.domain,
-      input.environment,
-      input.description,
-      now,
-      id
-    );
+  const result = database.transaction(() => {
+    const updateResult = invalidateVerification
+      ? database
+          .prepare(
+            `UPDATE sites
+             SET name = ?, url = ?, domain = ?, environment = ?, description = ?,
+                 status = CASE
+                   WHEN status IN ('active', 'configuration_error', 'demo_only')
+                     THEN 'pending_verification'
+                   ELSE status
+                 END,
+                 verification_status = 'pending',
+                 verified_at = NULL,
+                 verification_method = NULL,
+                 verified_hostname = NULL,
+                 updated_at = ?
+             WHERE id = ?`
+          )
+          .run(
+            input.name,
+            input.url,
+            input.domain,
+            input.environment,
+            input.description,
+            now,
+            id
+          )
+      : database
+          .prepare(
+            `UPDATE sites
+             SET name = ?, url = ?, domain = ?, environment = ?, description = ?, updated_at = ?
+             WHERE id = ?`
+          )
+          .run(
+            input.name,
+            input.url,
+            input.domain,
+            input.environment,
+            input.description,
+            now,
+            id
+          );
+
+    if (invalidateVerification) {
+      database
+        .prepare("DELETE FROM site_verification_challenges WHERE site_id = ?")
+        .run(id);
+    }
+
+    return updateResult;
+  })();
 
   return result.changes > 0 ? getSiteById(id) : undefined;
 }

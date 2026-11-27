@@ -3,6 +3,7 @@ import {
   Clock3,
   Ellipsis,
   FilePenLine,
+  Info,
   Globe2,
   Pause,
   Play,
@@ -15,6 +16,7 @@ import { SiteStatusBadge } from "./SiteStatusBadge";
 interface SiteCardProps {
   site: Site;
   onEdit: (site: Site) => void;
+  onDetails: (site: Site) => void;
   onStatusChange: (site: Site, status: "paused" | "active") => void;
   onDelete: (site: Site) => void;
 }
@@ -35,6 +37,7 @@ function formatDate(value: string): string {
 export function SiteCard({
   site,
   onEdit,
+  onDetails,
   onStatusChange,
   onDelete
 }: SiteCardProps) {
@@ -70,6 +73,9 @@ export function SiteCard({
           </button>
           {menuOpen && (
             <div className="site-action-menu" role="menu">
+              <button role="menuitem" onClick={() => { setMenuOpen(false); onDetails(site); }}>
+                <Info size={15} /> Detalles y verificación
+              </button>
               <button role="menuitem" onClick={() => { setMenuOpen(false); onEdit(site); }}>
                 <FilePenLine size={15} /> Editar información
               </button>

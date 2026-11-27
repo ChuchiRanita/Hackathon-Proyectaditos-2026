@@ -3,7 +3,8 @@ export type SiteStatus =
   | "pending_verification"
   | "active"
   | "paused"
-  | "configuration_error";
+  | "configuration_error"
+  | "demo_only";
 
 export interface Site {
   id: string;
@@ -17,6 +18,42 @@ export interface Site {
   created_at: string;
   updated_at: string;
   last_scan_at: string | null;
+  verified_at: string | null;
+  verification_method: "dns_txt" | null;
+  verified_hostname: string | null;
+}
+
+export interface SiteVerificationState {
+  status: "pending" | "waiting_dns" | "verified" | "expired" | "error";
+  can_verify_dns: boolean;
+  hostname: string | null;
+  expires_at: string | null;
+  attempts: number;
+  maximum_attempts: number;
+  verified_at: string | null;
+  verification_method: "dns_txt" | null;
+  verified_hostname: string | null;
+}
+
+export interface VerificationChallenge {
+  token: string;
+  hostname: string;
+  value: string;
+  expires_at: string;
+}
+
+export interface VerificationResult {
+  status: "pending" | "verified" | "expired" | "error";
+  message: string;
+  attempts: number;
+  maximum_attempts: number;
+  expires_at: string | null;
+}
+
+export interface SiteDemoState {
+  mode_enabled: boolean;
+  eligible: boolean;
+  demo_only: boolean;
 }
 
 export interface SiteInput {
@@ -75,6 +112,10 @@ export function fetchSiteStats() {
   return request<SiteStats>("/stats");
 }
 
+export function fetchSite(id: string) {
+  return request<Site>(`/${encodeURIComponent(id)}`);
+}
+
 export function createSite(input: SiteInput) {
   return request<Site>("", {
     method: "POST",
@@ -98,4 +139,40 @@ export function changeSiteStatus(id: string, status: "paused" | "active") {
 
 export function deleteSite(id: string) {
   return request<void>(`/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export function fetchSiteVerification(id: string) {
+  return request<SiteVerificationState>(
+    `/${encodeURIComponent(id)}/verification`
+  );
+}
+
+export function createVerificationChallenge(id: string) {
+  return request<VerificationChallenge>(
+    `/${encodeURIComponent(id)}/verification/challenge`,
+    { method: "POST" }
+  );
+}
+
+export function verifySiteDomain(id: string) {
+  return request<VerificationResult>(
+    `/${encodeURIComponent(id)}/verification/verify`,
+    { method: "POST" }
+  );
+}
+
+export function fetchSiteDemoState(id: string) {
+  return request<SiteDemoState>(`/${encodeURIComponent(id)}/demo`);
+}
+
+export function enableSiteDemo(id: string) {
+  return request<Site>(`/${encodeURIComponent(id)}/demo/enable`, {
+    method: "POST"
+  });
+}
+
+export function disableSiteDemo(id: string) {
+  return request<Site>(`/${encodeURIComponent(id)}/demo/disable`, {
+    method: "POST"
+  });
 }

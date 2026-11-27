@@ -1,5 +1,10 @@
 import { ApiError } from "../errors/api-error";
-import type { Site, SiteInput, SiteStatus } from "./site-types";
+import {
+  isSiteDnsVerified,
+  type Site,
+  type SiteInput,
+  type SiteStatus
+} from "./site-types";
 import {
   createSite as insertSite,
   deleteSite as removeSite,
@@ -75,7 +80,7 @@ export function changeSiteStatus(id: string, requestedStatus: unknown): Site {
     }
 
     const restoredStatus: SiteStatus =
-      currentSite.verification_status === "verified"
+      isSiteDnsVerified(currentSite)
         ? "active"
         : currentSite.verification_status === "error"
           ? "configuration_error"

@@ -22,6 +22,7 @@ import {
 import { DeleteSiteDialog } from "./DeleteSiteDialog";
 import { SiteCard } from "./SiteCard";
 import { SiteFormModal } from "./SiteFormModal";
+import { SiteDetailsModal } from "./SiteDetailsModal";
 import { SiteStatsCards } from "./SiteStatsCards";
 
 type StatusFilter = SiteStatus | "all";
@@ -32,7 +33,8 @@ const statusFilterOptions: Array<{ value: StatusFilter; label: string }> = [
   { value: "pending_verification", label: "Pendiente de verificación" },
   { value: "active", label: "Activo" },
   { value: "paused", label: "Pausado" },
-  { value: "configuration_error", label: "Error de configuración" }
+  { value: "configuration_error", label: "Error de configuración" },
+  { value: "demo_only", label: "Solo demostración (laboratorio)" }
 ];
 
 export function SitesPage() {
@@ -44,6 +46,7 @@ export function SitesPage() {
   const [error, setError] = useState<string | null>(null);
   const [form, setForm] = useState<SiteFormState | null>(null);
   const [siteToDelete, setSiteToDelete] = useState<Site | null>(null);
+  const [siteToView, setSiteToView] = useState<Site | null>(null);
 
   const refresh = useCallback(async () => {
     setError(null);
@@ -112,7 +115,7 @@ export function SitesPage() {
           <h1>Sitios protegidos</h1>
           <p className="intro">
             Administra los sitios institucionales registrados en la plataforma.
-            La verificación de propiedad y los análisis se habilitarán en una fase posterior.
+            Verifica la propiedad del dominio antes de habilitar futuros análisis de seguridad.
           </p>
         </div>
         <button className="button button-primary add-site-button" onClick={() => setForm({ kind: "create" })}>
@@ -175,6 +178,7 @@ export function SitesPage() {
             <SiteCard
               key={site.id}
               site={site}
+              onDetails={setSiteToView}
               onEdit={(selectedSite) => setForm({ kind: "edit", site: selectedSite })}
               onStatusChange={handleStatusChange}
               onDelete={setSiteToDelete}
@@ -214,6 +218,16 @@ export function SitesPage() {
           site={siteToDelete}
           onCancel={() => setSiteToDelete(null)}
           onConfirm={handleDelete}
+        />
+      )}
+      {siteToView && (
+        <SiteDetailsModal
+          site={siteToView}
+          onClose={() => setSiteToView(null)}
+          onSiteUpdated={(updatedSite) => {
+            setSiteToView(updatedSite);
+            void refresh();
+          }}
         />
       )}
     </section>
