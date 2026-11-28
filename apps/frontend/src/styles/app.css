@@ -148,6 +148,21 @@ button {
   font-size: 11px;
 }
 
+.role-badge {
+  padding: 5px 8px;
+  border: 1px solid #2a3848;
+  border-radius: 999px;
+  color: #a9b7c7;
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.role-badge-admin {
+  border-color: #285048;
+  background: #172a29;
+  color: #64d5b9;
+}
+
 .topbar-tag .environment-dot {
   width: 6px;
   height: 6px;

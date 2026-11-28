@@ -1,13 +1,19 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
+import { createServer } from "node:http";
 import { after, before, test } from "node:test";
 import Database from "better-sqlite3";
 import type { Server } from "node:http";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
 import type { Site, SiteStats } from "./site-types";
 
 let server: Server;
+let authServer: Server;
 let baseUrl: string;
+let adminToken: string;
+let citizenToken: string;
+let testPrivateKey: Awaited<ReturnType<typeof generateKeyPair>>["privateKey"];
 let closeDatabase: () => void;
 let testDatabase: typeof import("../config/database")["database"];
 let createVerificationService: typeof import("./verification-service")["createVerificationService"];
@@ -17,12 +23,34 @@ let runMigrations: typeof import("../config/migrations")["runMigrations"];
 
 before(async () => {
   process.env.SQLITE_DATABASE_PATH = ":memory:";
+  process.env.FIREBASE_PROJECT_ID = "qro-sentinel-test";
+  process.env.ADMIN_EMAILS = "admin@queretaro.gob.mx";
+  process.env.ADMIN_DOMAINS = "queretaro.gob.mx";
+
+  const keyPair = await generateKeyPair("RS256");
+  testPrivateKey = keyPair.privateKey;
+  const publicJwk = await exportJWK(keyPair.publicKey);
+  publicJwk.kid = "test-firebase-key";
+  publicJwk.use = "sig";
+  publicJwk.alg = "RS256";
+
+  authServer = createServer((_request, response) => {
+    response.setHeader("Content-Type", "application/json");
+    response.end(JSON.stringify({ keys: [publicJwk] }));
+  });
+  authServer.listen(0, "127.0.0.1");
+  await once(authServer, "listening");
+  const authAddress = authServer.address();
+  assert(authAddress && typeof authAddress !== "string");
+  process.env.FIREBASE_AUTH_JWKS_URL =
+    `http://127.0.0.1:${authAddress.port}/.well-known/jwks.json`;
+
   const [{ app }, databaseModule, verificationModule, demoModule, migrationModule] = await Promise.all([
-    import("../app"),
-    import("../config/database"),
-    import("./verification-service"),
-    import("./demo-service"),
-    import("../config/migrations")
+    import("../app.js"),
+    import("../config/database.js"),
+    import("./verification-service.js"),
+    import("./demo-service.js"),
+    import("../config/migrations.js")
   ]);
   testDatabase = databaseModule.database;
   createVerificationService = verificationModule.createVerificationService;
@@ -36,17 +64,47 @@ before(async () => {
   const address = server.address();
   assert(address && typeof address !== "string");
   baseUrl = `http://127.0.0.1:${address.port}`;
+
+  adminToken = await createIdToken("admin@queretaro.gob.mx");
+  citizenToken = await createIdToken("ciudadano@example.com");
 });
 
 after(async () => {
   await new Promise<void>((resolve, reject) => {
     server.close((error) => (error ? reject(error) : resolve()));
   });
+  await new Promise<void>((resolve, reject) => {
+    authServer.close((error) => (error ? reject(error) : resolve()));
+  });
   closeDatabase();
 });
 
+async function createIdToken(
+  email: string,
+  emailVerified = true
+): Promise<string> {
+  return new SignJWT({ email, email_verified: emailVerified })
+    .setProtectedHeader({ alg: "RS256", kid: "test-firebase-key" })
+    .setIssuer("https://securetoken.google.com/qro-sentinel-test")
+    .setAudience("qro-sentinel-test")
+    .setSubject(email)
+    .setIssuedAt()
+    .setExpirationTime("5m")
+    .sign(testPrivateKey);
+}
+
+async function siteFetch(
+  path: string,
+  init?: RequestInit,
+  token: string | null = adminToken
+): Promise<Response> {
+  const headers = new Headers(init?.headers);
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  return fetch(`${baseUrl}${path}`, { ...init, headers });
+}
+
 async function postSite(input: Record<string, unknown>): Promise<Response> {
-  return fetch(`${baseUrl}/api/sites`, {
+  return siteFetch("/api/sites", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input)
@@ -54,6 +112,21 @@ async function postSite(input: Record<string, unknown>): Promise<Response> {
 }
 
 let fixtureSequence = 0;
+
+test("solo permite rutas de sitios a administradores con correo verificado", async () => {
+  const unauthenticated = await siteFetch("/api/sites", undefined, null);
+  assert.equal(unauthenticated.status, 401);
+
+  const citizen = await siteFetch("/api/sites", undefined, citizenToken);
+  assert.equal(citizen.status, 403);
+
+  const unverifiedAdmin = await siteFetch(
+    "/api/sites",
+    undefined,
+    await createIdToken("admin@queretaro.gob.mx", false)
+  );
+  assert.equal(unverifiedAdmin.status, 403);
+});
 
 async function createFixtureSite(
   url?: string,
@@ -97,20 +170,20 @@ test("CRUD de sitios, búsqueda, estados y resumen", async () => {
   });
   assert.equal(duplicateResponse.status, 409);
 
-  const readResponse = await fetch(`${baseUrl}/api/sites/${created.id}`);
+  const readResponse = await siteFetch(`/api/sites/${created.id}`);
   assert.equal(readResponse.status, 200);
   assert.equal(((await readResponse.json()) as Site).name, "Portal Institucional");
 
-  const searchResponse = await fetch(`${baseUrl}/api/sites?search=example&status=pending_verification`);
+  const searchResponse = await siteFetch("/api/sites?search=example&status=pending_verification");
   assert.equal(((await searchResponse.json()) as Site[]).length, 1);
-  const statsResponse = await fetch(`${baseUrl}/api/sites/stats`);
+  const statsResponse = await siteFetch("/api/sites/stats");
   assert.deepEqual((await statsResponse.json()) as SiteStats, {
     total: 1,
     active: 0,
     pendingVerification: 1
   });
 
-  const updateResponse = await fetch(`${baseUrl}/api/sites/${created.id}`, {
+  const updateResponse = await siteFetch(`/api/sites/${created.id}`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -127,14 +200,14 @@ test("CRUD de sitios, búsqueda, estados y resumen", async () => {
   assert.equal(updated.environment, "testing");
   assert.equal(updated.description, "Entorno de pruebas");
 
-  const pauseResponse = await fetch(`${baseUrl}/api/sites/${created.id}/status`, {
+  const pauseResponse = await siteFetch(`/api/sites/${created.id}/status`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ status: "paused" })
   });
   assert.equal(((await pauseResponse.json()) as Site).status, "paused");
 
-  const resumeResponse = await fetch(`${baseUrl}/api/sites/${created.id}/status`, {
+  const resumeResponse = await siteFetch(`/api/sites/${created.id}/status`, {
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ status: "active" })
@@ -144,15 +217,15 @@ test("CRUD de sitios, búsqueda, estados y resumen", async () => {
     "pending_verification"
   );
 
-  const deleteResponse = await fetch(`${baseUrl}/api/sites/${created.id}`, {
+  const deleteResponse = await siteFetch(`/api/sites/${created.id}`, {
     method: "DELETE"
   });
   assert.equal(deleteResponse.status, 204);
   assert.equal(
-    (await fetch(`${baseUrl}/api/sites/${created.id}`)).status,
+    (await siteFetch(`/api/sites/${created.id}`)).status,
     404
   );
-  assert.deepEqual((await (await fetch(`${baseUrl}/api/sites/stats`)).json()) as SiteStats, {
+  assert.deepEqual((await (await siteFetch("/api/sites/stats")).json()) as SiteStats, {
     total: 0,
     active: 0,
     pendingVerification: 0
@@ -190,7 +263,7 @@ test("valida HTTPS, HTTP local, credenciales y entorno", async () => {
   const localSite = (await localResponse.json()) as Site;
   assert.equal(localSite.domain, "127.0.0.1");
 
-  const deleteResponse = await fetch(`${baseUrl}/api/sites/${localSite.id}`, {
+  const deleteResponse = await siteFetch(`/api/sites/${localSite.id}`, {
     method: "DELETE"
   });
   assert.equal(deleteResponse.status, 204);
@@ -382,8 +455,8 @@ test("un cambio de URL invalida la verificación DNS existente", async () => {
   const verified = await verification.verify(site.id);
   assert.equal(verified.status, "verified");
 
-  const metadataUpdateResponse = await fetch(
-    `${baseUrl}/api/sites/${encodeURIComponent(site.id)}`,
+  const metadataUpdateResponse = await siteFetch(
+    `/api/sites/${encodeURIComponent(site.id)}`,
     {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -401,8 +474,8 @@ test("un cambio de URL invalida la verificación DNS existente", async () => {
     "verified"
   );
 
-  const updateResponse = await fetch(
-    `${baseUrl}/api/sites/${encodeURIComponent(site.id)}`,
+  const updateResponse = await siteFetch(
+    `/api/sites/${encodeURIComponent(site.id)}`,
     {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
@@ -532,8 +605,8 @@ test("limita la generación de desafíos por cliente", async () => {
   const site = await createFixtureSite();
 
   for (let attempt = 0; attempt < 5; attempt += 1) {
-    const response = await fetch(
-      `${baseUrl}/api/sites/${encodeURIComponent(site.id)}/verification/challenge`,
+    const response = await siteFetch(
+      `/api/sites/${encodeURIComponent(site.id)}/verification/challenge`,
       attempt === 0
         ? {
             method: "POST",
@@ -552,8 +625,8 @@ test("limita la generación de desafíos por cliente", async () => {
     }
   }
 
-  const limitedResponse = await fetch(
-    `${baseUrl}/api/sites/${encodeURIComponent(site.id)}/verification/challenge`,
+  const limitedResponse = await siteFetch(
+    `/api/sites/${encodeURIComponent(site.id)}/verification/challenge`,
     { method: "POST" }
   );
   assert.equal(limitedResponse.status, 429);

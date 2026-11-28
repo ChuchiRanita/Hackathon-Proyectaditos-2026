@@ -58,6 +58,21 @@ La propiedad se puede comprobar mediante un registro DNS TXT antes de habilitar
 futuros análisis. Esta versión no ejecuta análisis de seguridad ni realiza
 solicitudes HTTP a los sitios registrados.
 
+### Roles y acceso
+
+Las cuentas con correo verificado que coincidan con `VITE_ADMIN_EMAILS` o
+`VITE_ADMIN_DOMAINS` en `apps/frontend/.env` reciben el rol **Administrador**.
+Las demás cuentas verificadas reciben el rol **Ciudadano** y solo ven el
+analizador de enlaces. Las listas aceptan varios valores separados por comas.
+
+El frontend oculta la administración a ciudadanos y el API valida también el
+token de Firebase y los permisos para todas las rutas `/api/sites`. Configura
+los mismos correos y dominios en `apps/backend/.env` (`ADMIN_EMAILS`,
+`ADMIN_DOMAINS`) y define `FIREBASE_PROJECT_ID`. Usa
+`apps/backend/.env.example` como referencia. Las variables `VITE_*` se publican
+en el navegador; la autorización real del API utiliza la configuración privada
+del backend.
+
 Rutas disponibles:
 
 - `GET /api/sites?search=texto&status=pending_verification`

@@ -1,3 +1,5 @@
+import { auth } from "../config/firebase";
+
 export type SiteEnvironment = "production" | "testing" | "development";
 export type SiteStatus =
   | "pending_verification"
@@ -70,9 +72,15 @@ export interface SiteStats {
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  const token = await auth.currentUser?.getIdToken();
+  if (!token) {
+    throw new Error("Inicia sesión con una cuenta administradora para continuar.");
+  }
+
   const response = await fetch(`/api/sites${path}`, {
     ...init,
     headers: {
+      Authorization: `Bearer ${token}`,
       ...(init?.body ? { "Content-Type": "application/json" } : {}),
       ...init?.headers
     }

@@ -1,4 +1,4 @@
-import "dotenv/config";
+import "./config/load-env.js";
 import { app } from "./app";
 import { database } from "./config/database";
 

@@ -34,8 +34,6 @@ function traducirErrorFirebase(code?: string): string {
       return "El método de acceso por correo no está habilitado en Firebase.";
     case "auth/weak-password":
       return "La contraseña debe tener al menos 6 caracteres.";
-    case "auth/popup-closed-by-user":
-      return "Se cerró la ventana de inicio de sesión con Google.";
     case "auth/too-many-requests":
       return "Demasiados intentos. Espera unos minutos antes de volver a intentar.";
     case "auth/network-request-failed":

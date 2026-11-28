@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { ApiError } from "../errors/api-error";
 import { createRateLimiter } from "../middleware/rate-limiter";
+import { requireAdmin } from "../middleware/require-admin";
 import { siteStatuses, type SiteStatus } from "../sites/site-types";
 import {
   disableDemoSite,
@@ -23,6 +24,7 @@ import {
 } from "../sites/verification-service";
 
 export const sitesRouter = Router();
+sitesRouter.use(requireAdmin);
 
 function readSiteId(id: string | string[]): string {
   if (typeof id !== "string") {
