@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Globe2, ShieldAlert, ShieldCheck } from "lucide-react";
+import { Globe2, ShieldAlert } from "lucide-react";
 import { onAuthStateChanged, signOut, type User } from "firebase/auth";
 import { auth } from "./config/firebase";
 import { LoginForm } from "./components/LoginForm";
@@ -27,7 +27,7 @@ export default function App() {
     return null;
   }
 
-  if (!usuario) {
+  if (!usuario?.emailVerified) {
     return <LoginForm />;
   }
 
@@ -43,7 +43,7 @@ export default function App() {
           onClick={() => setVista("sitios")}
         >
           <span className="brand-mark">
-            <ShieldCheck size={23} strokeWidth={2.2} />
+            <img src="/Logo.png" alt="Logo de QRO Sentinel" />
           </span>
           <span className="brand-name">
             <strong>QRO SENTINEL</strong>
