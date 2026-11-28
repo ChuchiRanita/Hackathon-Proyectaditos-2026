@@ -63,10 +63,13 @@ async function evaluarUrlConGemini(url: string): Promise<{ esPeligrosa: boolean;
 Responde ÚNICAMENTE en JSON válido: {"esPeligrosa": boolean, "motivo": "explicación breve en español de máximo 12 palabras"}`;
 
     const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": apiKey,
+        },
         body: JSON.stringify({
           contents: [{ parts: [{ text: prompt }] }],
           generationConfig: { responseMimeType: "application/json" },
@@ -232,10 +235,13 @@ analizadorRouter.post("/imagen", async (req, res, next) => {
     const prompt = `Eres un asistente de protección ciudadana especializado en detectar phishing, fraudes, estafas y suplantación institucional. Analiza esta imagen (captura de un mensaje, correo, chat o aviso) y responde ÚNICAMENTE en JSON válido con esta estructura exacta: { "decision": "NO_ABRIR" | "PRECAUCION" | "PUEDE_SER_SEGURO", "titulo": "frase corta de máximo 6 palabras", "resumen": "explicación clara en español de qué se observa en la imagen", "senales": ["señal 1", "señal 2"], "recomendacion": "qué debe hacer la persona ahora mismo" } Evalúa señales como urgencia falsa, amenazas de bloqueo o multas, premios o reembolsos inesperados, enlaces sospechosos o acortados, remitentes dudosos o suplantación de bancos, paquetería o instituciones gubernamentales.`;
 
     const aiRes = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${process.env.AI_API_KEY}`,
+      "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
       {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: {
+          "Content-Type": "application/json",
+          "x-goog-api-key": process.env.AI_API_KEY,
+        },
         body: JSON.stringify({
           contents: [
             {
@@ -259,8 +265,19 @@ analizadorRouter.post("/imagen", async (req, res, next) => {
 
     const data = await aiRes.json();
     if (!aiRes.ok) {
+      const providerMessage = data?.error?.message;
+      if (
+        typeof providerMessage === "string" &&
+        /api key not valid|invalid api key/i.test(providerMessage)
+      ) {
+        return res.status(502).json({
+          error:
+            "Gemini rechazó AI_API_KEY. Crea una clave válida en Google AI Studio, actualiza AI_API_KEY en apps/backend/.env y reinicia el backend.",
+        });
+      }
+
       return res.status(aiRes.status).json({
-        error: data?.error?.message || "Error al analizar la imagen con IA",
+        error: providerMessage || "Error al analizar la imagen con IA",
       });
     }
 
