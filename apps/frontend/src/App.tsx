@@ -1,5 +1,8 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Globe2, ShieldAlert, ShieldCheck } from "lucide-react";
+import { onAuthStateChanged, signOut, type User } from "firebase/auth";
+import { auth } from "./config/firebase";
+import { LoginForm } from "./components/LoginForm";
 import { ConnectionStatus } from "./components/ConnectionStatus";
 import { SitesPage } from "./components/SitesPage";
 import { AnalizadorProteccion } from "./components/AnalizadorProteccion";
@@ -8,7 +11,25 @@ import "./styles/app.css";
 type VistaActiva = "sitios" | "proteccion";
 
 export default function App() {
+  const [usuario, setUsuario] = useState<User | null>(null);
+  const [cargandoSesion, setCargandoSesion] = useState(true);
   const [vista, setVista] = useState<VistaActiva>("sitios");
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (user) => {
+      setUsuario(user);
+      setCargandoSesion(false);
+    });
+    return () => unsubscribe();
+  }, []);
+
+  if (cargandoSesion) {
+    return null;
+  }
+
+  if (!usuario) {
+    return <LoginForm />;
+  }
 
   const esProteccion = vista === "proteccion";
 
@@ -67,6 +88,22 @@ export default function App() {
           </div>
           <div className="topbar-tag">
             <ConnectionStatus />
+            <button
+              type="button"
+              onClick={() => signOut(auth)}
+              style={{
+                marginLeft: 12,
+                padding: "4px 10px",
+                borderRadius: 6,
+                border: "1px solid currentColor",
+                background: "transparent",
+                color: "inherit",
+                fontSize: 12,
+                cursor: "pointer",
+              }}
+            >
+              Cerrar sesión
+            </button>
           </div>
         </header>
 

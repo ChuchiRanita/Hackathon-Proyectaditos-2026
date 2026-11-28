@@ -1,5 +1,12 @@
 import { useEffect, useState, type ChangeEvent, type FormEvent } from "react";
 import {
+  Image as ImageIcon,
+  Link2,
+  ShieldAlert,
+  Sparkles,
+  Upload,
+} from "lucide-react";
+import {
   analizarImagenConIa,
   consultarResultadoUrl,
   iniciarAnalisisUrl,
@@ -229,252 +236,139 @@ export function AnalizadorProteccion() {
   const ocupado = analizandoUrl || analizandoImagen;
 
   return (
-    <section
-      style={{
-        maxWidth: 860,
-        margin: "32px auto",
-        padding: 24,
-        background: "#ffffff",
-        border: "1px solid #e2e8f0",
-        borderRadius: 14,
-        color: "#0f172a",
-      }}
-    >
-      <p
-        style={{
-          fontSize: 12,
-          fontWeight: 700,
-          letterSpacing: "0.08em",
-          textTransform: "uppercase",
-          color: "#0f766e",
-          marginBottom: 4,
-        }}
-      >
-        Protección Ciudadana
-      </p>
-      <h2 style={{ fontSize: 22, fontWeight: 700, marginBottom: 6 }}>
-        ¿Este enlace o mensaje es confiable?
-      </h2>
-      <p style={{ color: "#64748b", fontSize: 14, marginBottom: 20 }}>
-        Revisa una URL con reputación y señales de suplantación, o sube una
-        captura de mensaje/correo para consultar con IA.
-      </p>
-
-      <form onSubmit={handleSubmitUrl}>
-        <label
-          htmlFor="url-analizador"
-          style={{
-            display: "block",
-            fontSize: 12,
-            fontWeight: 700,
-            textTransform: "uppercase",
-            color: "#64748b",
-            marginBottom: 8,
-          }}
-        >
-          URL a analizar
-        </label>
-        <div style={{ display: "flex", gap: 12, flexWrap: "wrap" }}>
-          <input
-            id="url-analizador"
-            type="text"
-            value={urlInput}
-            onChange={(e) => setUrlInput(e.target.value)}
-            placeholder="https://ejemplo.com"
-            disabled={ocupado}
-            required
-            style={{
-              flex: 1,
-              minWidth: 220,
-              padding: "10px 14px",
-              borderRadius: 8,
-              border: "1px solid #cbd5e1",
-              fontSize: 15,
-            }}
-          />
-          <button
-            type="submit"
-            disabled={ocupado}
-            style={{
-              padding: "10px 20px",
-              borderRadius: 8,
-              border: "none",
-              background: "#0f766e",
-              color: "#ffffff",
-              fontWeight: 600,
-              cursor: ocupado ? "not-allowed" : "pointer",
-            }}
-          >
-            {analizandoUrl ? "Analizando..." : "Analizar enlace"}
-          </button>
+    <section className="analyzer-page">
+      <div className="analyzer-heading">
+        <div className="eyebrow">
+          <ShieldAlert size={15} />
+          <span>PROTECCIÓN CIUDADANA</span>
         </div>
-      </form>
+        <h1>¿Este enlace o mensaje es confiable?</h1>
+        <p className="intro">
+          Revisa una URL con reputación y señales de suplantación, o sube una
+          captura de mensaje o correo para analizarla con inteligencia artificial.
+        </p>
+      </div>
 
-      <hr
-        style={{
-          border: "none",
-          borderTop: "1px solid #e2e8f0",
-          margin: "24px 0",
-        }}
-      />
-
-      <div>
-        <label
-          htmlFor="imagen-mensaje"
-          style={{
-            display: "block",
-            fontSize: 12,
-            fontWeight: 700,
-            textTransform: "uppercase",
-            color: "#64748b",
-            marginBottom: 8,
-          }}
-        >
-          O sube la imagen de un mensaje o correo
-        </label>
-        <input
-          id="imagen-mensaje"
-          type="file"
-          accept="image/*"
-          onChange={handleChangeImagen}
-          disabled={ocupado}
-        />
-
-        {previewUrl && (
-          <div style={{ marginTop: 12 }}>
-            <img
-              src={previewUrl}
-              alt="Vista previa del mensaje o correo"
-              style={{
-                maxWidth: "100%",
-                maxHeight: 240,
-                borderRadius: 8,
-                border: "1px solid #e2e8f0",
-              }}
-            />
+      <div className="analyzer-grid">
+        <article className="analyzer-card">
+          <div className="analyzer-card-heading">
+            <span className="analyzer-card-icon"><Link2 size={19} /></span>
+            <div>
+              <h2>Analizar enlace</h2>
+              <p>Consulta su reputación y posibles señales de suplantación.</p>
+            </div>
           </div>
-        )}
 
-        <button
-          type="button"
-          onClick={handleAnalizarImagen}
-          disabled={ocupado}
-          style={{
-            marginTop: 12,
-            padding: "10px 20px",
-            borderRadius: 8,
-            border: "none",
-            background: "#0f766e",
-            color: "#ffffff",
-            fontWeight: 600,
-            cursor: ocupado ? "not-allowed" : "pointer",
-          }}
-        >
-          {analizandoImagen
-            ? "Analizando con IA..."
-            : "¿Debo abrirlo? Analizar con IA"}
-        </button>
+          <form className="analyzer-url-form" onSubmit={handleSubmitUrl}>
+            <label htmlFor="url-analizador">URL a analizar</label>
+            <div className="analyzer-url-row">
+              <div className="analyzer-url-input">
+                <Link2 size={18} />
+                <input
+                  id="url-analizador"
+                  type="text"
+                  value={urlInput}
+                  onChange={(e) => setUrlInput(e.target.value)}
+                  placeholder="https://ejemplo.com"
+                  disabled={ocupado}
+                  required
+                />
+              </div>
+              <button
+                className="button button-primary analyzer-action"
+                type="submit"
+                disabled={ocupado}
+              >
+                <Link2 size={16} />
+                {analizandoUrl ? "Analizando..." : "Analizar enlace"}
+              </button>
+            </div>
+          </form>
+        </article>
+
+        <article className="analyzer-card">
+          <div className="analyzer-card-heading">
+            <span className="analyzer-card-icon"><ImageIcon size={19} /></span>
+            <div>
+              <h2>Analizar imagen</h2>
+              <p>Sube una captura de un mensaje, correo o publicación sospechosa.</p>
+            </div>
+          </div>
+
+          <div className="analyzer-image-form">
+            <label htmlFor="imagen-mensaje">Imagen a analizar</label>
+            <label className="analyzer-upload" htmlFor="imagen-mensaje">
+              <Upload size={18} />
+              <span>{archivoImagen ? archivoImagen.name : "Seleccionar imagen"}</span>
+              <small>PNG, JPG o WEBP</small>
+            </label>
+            <input
+              className="analyzer-file-input"
+              id="imagen-mensaje"
+              type="file"
+              accept="image/*"
+              onChange={handleChangeImagen}
+              disabled={ocupado}
+            />
+
+            {previewUrl && (
+              <div className="analyzer-preview">
+                <img
+                  src={previewUrl}
+                  alt="Vista previa del mensaje o correo"
+                />
+              </div>
+            )}
+
+            <button
+              className="button button-primary analyzer-action analyzer-image-action"
+              type="button"
+              onClick={handleAnalizarImagen}
+              disabled={ocupado}
+            >
+              <Sparkles size={16} />
+              {analizandoImagen ? "Analizando con IA..." : "Analizar con IA"}
+            </button>
+          </div>
+        </article>
       </div>
 
       {resultado && (
-        <div
+        <section
+          className={`analyzer-result analyzer-result-${resultado.tipo}`}
           role="alert"
-          style={{
-            marginTop: 22,
-            padding: "16px 18px",
-            borderRadius: 10,
-            border: "1px solid",
-            background:
-              resultado.tipo === "error"
-                ? "#fef2f2"
-                : resultado.tipo === "warn"
-                ? "#fffbeb"
-                : "#f0fdf4",
-            borderColor:
-              resultado.tipo === "error"
-                ? "#fecaca"
-                : resultado.tipo === "warn"
-                ? "#fde68a"
-                : "#bbf7d0",
-            color:
-              resultado.tipo === "error"
-                ? "#991b1b"
-                : resultado.tipo === "warn"
-                ? "#92400e"
-                : "#166534",
-          }}
         >
-          <div style={{ fontWeight: 700, fontSize: 16, marginBottom: 4 }}>
-            {resultado.titulo}
+          <div className="analyzer-result-main">
+            <span className="analyzer-result-icon">
+              <ShieldAlert size={21} />
+            </span>
+            <div>
+              <h2>{resultado.titulo}</h2>
+              <p>{resultado.mensaje}</p>
+              {resultado.senales && resultado.senales.length > 0 && (
+                <ul>
+                  {resultado.senales.map((senal, idx) => (
+                    <li key={`${senal}-${idx}`}>{senal}</li>
+                  ))}
+                </ul>
+              )}
+              {resultado.recomendacion && (
+                <p className="analyzer-recommendation">
+                  Recomendación: {resultado.recomendacion}
+                </p>
+              )}
+            </div>
           </div>
-          <div>{resultado.mensaje}</div>
-
-          {resultado.senales && resultado.senales.length > 0 && (
-            <ul style={{ marginTop: 8, paddingLeft: 18 }}>
-              {resultado.senales.map((senal, idx) => (
-                <li key={`${senal}-${idx}`}>{senal}</li>
-              ))}
-            </ul>
-          )}
-
-          {resultado.recomendacion && (
-            <p style={{ marginTop: 10, fontWeight: 600 }}>
-              Recomendación: {resultado.recomendacion}
-            </p>
-          )}
 
           {resultado.stats && (
-            <div
-              style={{
-                display: "grid",
-                gridTemplateColumns: "repeat(auto-fit, minmax(110px, 1fr))",
-                gap: 10,
-                marginTop: 12,
-              }}
-            >
-              <div
-                style={{
-                  background: "rgba(255,255,255,0.75)",
-                  padding: 10,
-                  borderRadius: 8,
-                }}
-              >
-                <strong>{resultado.stats.malicious ?? 0}</strong>
-                <div>Maliciosos</div>
-              </div>
-              <div
-                style={{
-                  background: "rgba(255,255,255,0.75)",
-                  padding: 10,
-                  borderRadius: 8,
-                }}
-              >
-                <strong>{resultado.stats.suspicious ?? 0}</strong>
-                <div>Sospechosos</div>
-              </div>
-              <div
-                style={{
-                  background: "rgba(255,255,255,0.75)",
-                  padding: 10,
-                  borderRadius: 8,
-                }}
-              >
-                <strong>{resultado.stats.harmless ?? 0}</strong>
-                <div>Seguros</div>
-              </div>
-              <div
-                style={{
-                  background: "rgba(255,255,255,0.75)",
-                  padding: 10,
-                  borderRadius: 8,
-                }}
-              >
-                <strong>{resultado.stats.undetected ?? 0}</strong>
-                <div>Sin clasificar</div>
-              </div>
+            <div className="analyzer-stats">
+              <div><strong>{resultado.stats.malicious ?? 0}</strong><span>Maliciosos</span></div>
+              <div><strong>{resultado.stats.suspicious ?? 0}</strong><span>Sospechosos</span></div>
+              <div><strong>{resultado.stats.harmless ?? 0}</strong><span>Seguros</span></div>
+              <div><strong>{resultado.stats.undetected ?? 0}</strong><span>Sin clasificar</span></div>
             </div>
           )}
-        </div>
+        </section>
       )}
     </section>
   );
