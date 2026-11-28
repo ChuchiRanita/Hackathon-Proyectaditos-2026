@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "build": "tsc -p tsconfig.json",
-    "test": "tsx --test src/sites/sites-api.test.ts",
+    "test": "tsx --test src/sites/sites-api.test.ts src/monitoring/http-monitor.test.ts src/monitoring/monitoring-api.test.ts src/security/detection-engine.test.ts src/security/security-lab-api.test.ts",
     "start": "node dist/server.js"
   },
   "dependencies": {

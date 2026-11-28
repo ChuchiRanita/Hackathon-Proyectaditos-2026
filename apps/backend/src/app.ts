@@ -3,7 +3,9 @@ import cors from "cors";
 import { errorHandler } from "./middleware/error-handler";
 import { healthRouter } from "./routes/health";
 import { sitesRouter } from "./routes/sites";
-import { analizadorRouter } from "./routes/analizador";
+import { monitoringRouter } from "./routes/monitoring";
+import { incidentsRouter } from "./routes/incidents";
+import { securityLabRouter } from "./routes/security-lab";
 
 export const app = express();
 
@@ -15,11 +17,13 @@ app.use(
   })
 );
 
-app.use(express.json({ limit: "10mb" }));
+app.use(express.json({ limit: "256kb" }));
 
 app.use("/api/health", healthRouter);
 app.use("/api/sites", sitesRouter);
-app.use("/api/analizar", analizadorRouter);
+app.use("/api/monitoring", monitoringRouter);
+app.use("/api/incidents", incidentsRouter);
+app.use("/api/lab", securityLabRouter);
 
 app.use((_request, response) => {
   response.status(404).json({ error: "Ruta no encontrada." });
