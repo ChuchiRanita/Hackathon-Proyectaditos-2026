@@ -1,3 +1,5 @@
+import { auth } from "../config/firebase";
+
 export interface UrlStats {
   malicious?: number;
   suspicious?: number;
@@ -24,6 +26,20 @@ const API_BASE =
   (import.meta.env?.VITE_API_URL as string | undefined)?.replace(/\/$/, "") ||
   "http://localhost:3001";
 
+async function authenticatedFetch(
+  path: string,
+  init: RequestInit = {}
+): Promise<Response> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error("Inicia sesión para usar la protección ciudadana.");
+  }
+  const token = await user.getIdToken();
+  const headers = new Headers(init.headers);
+  headers.set("Authorization", `Bearer ${token}`);
+  return fetch(`${API_BASE}${path}`, { ...init, headers });
+}
+
 export function normalizarUrl(raw: string): string {
   const trimmed = raw.trim();
   if (!/^https?:\/\//i.test(trimmed)) {
@@ -33,7 +49,7 @@ export function normalizarUrl(raw: string): string {
 }
 
 export async function iniciarAnalisisUrl(url: string): Promise<string> {
-  const res = await fetch(`${API_BASE}/api/analizar`, {
+  const res = await authenticatedFetch("/api/analizar", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ url }),
@@ -50,8 +66,8 @@ export async function iniciarAnalisisUrl(url: string): Promise<string> {
 export async function consultarResultadoUrl(
   analysisId: string
 ): Promise<ResultadoUrlResponse> {
-  const res = await fetch(
-    `${API_BASE}/api/analizar/resultado/${encodeURIComponent(analysisId)}`
+  const res = await authenticatedFetch(
+    `/api/analizar/resultado/${encodeURIComponent(analysisId)}`
   );
 
   const data = (await res.json()) as ResultadoUrlResponse & { error?: string };
@@ -66,7 +82,7 @@ export async function analizarImagenConIa(
   imageBase64: string,
   mimeType: string
 ): Promise<ResultadoImagenResponse> {
-  const res = await fetch(`${API_BASE}/api/analizar/imagen`, {
+  const res = await authenticatedFetch("/api/analizar/imagen", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ imageBase64, mimeType }),

@@ -26,6 +26,8 @@ interface EstadoResultado {
   stats?: UrlStats;
 }
 
+const IMAGE_MIME_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+
 function tienePosibleSuplantacion(url: string): boolean {
   const tieneTerminoInstitucional =
     /(gob|gobierno|verificacion|soporte|banco|seguridad|multa|tramite)/i.test(
@@ -187,6 +189,18 @@ export function AnalizadorProteccion() {
       return;
     }
 
+    if (!IMAGE_MIME_TYPES.has(file.type)) {
+      setArchivoImagen(null);
+      setPreviewUrl(null);
+      setResultado({
+        tipo: "error",
+        titulo: "Formato no compatible",
+        mensaje: "Selecciona una imagen PNG, JPG o WEBP."
+      });
+      e.currentTarget.value = "";
+      return;
+    }
+
     setArchivoImagen(file);
     setPreviewUrl(URL.createObjectURL(file));
   }
@@ -291,7 +305,10 @@ export function AnalizadorProteccion() {
             <span className="analyzer-card-icon"><ImageIcon size={19} /></span>
             <div>
               <h2>Analizar imagen</h2>
-              <p>Sube una captura de un mensaje, correo o publicación sospechosa.</p>
+              <p>
+                La imagen se envía a Google Gemini para analizar señales de
+                fraude o suplantación.
+              </p>
             </div>
           </div>
 
@@ -306,7 +323,7 @@ export function AnalizadorProteccion() {
               className="analyzer-file-input"
               id="imagen-mensaje"
               type="file"
-              accept="image/*"
+              accept="image/jpeg,image/png,image/webp"
               onChange={handleChangeImagen}
               disabled={ocupado}
             />

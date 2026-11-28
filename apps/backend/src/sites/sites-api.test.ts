@@ -691,6 +691,87 @@ test("migra el esquema anterior sin perder sus registros", () => {
   assert.equal(legacyVerifiedSite.verification_method, null);
   assert.equal(legacyActiveSite.status, "pending_verification");
   assert.equal(legacyActiveSite.verification_status, "pending");
-  assert.equal(migrationCount.count, 3);
+  assert.equal(migrationCount.count, 7);
+  const sourceIpKind = (legacyDatabase
+    .prepare("PRAGMA table_info(telemetry_events)")
+    .all() as Array<{ name: string }>).find((column) => column.name === "source_ip_kind");
+  assert.ok(sourceIpKind);
+  const telemetrySource = (legacyDatabase
+    .prepare("PRAGMA table_info(telemetry_events)")
+    .all() as Array<{ name: string }>).find((column) => column.name === "source");
+  assert.ok(telemetrySource);
+  assert.ok(
+    legacyDatabase
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'telemetry_events'")
+      .get()
+  );
+  assert.ok(
+    legacyDatabase
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'security_events'")
+      .get()
+  );
+  assert.ok(
+    legacyDatabase
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'security_incidents'")
+      .get()
+  );
   legacyDatabase.close();
+
+  const versionSixDatabase = new Database(":memory:");
+  versionSixDatabase.pragma("foreign_keys = ON");
+  versionSixDatabase.exec(`
+    CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
+    INSERT INTO schema_migrations(version, applied_at)
+    VALUES (1, 'old'), (2, 'old'), (3, 'old'), (4, 'old'), (5, 'old'), (6, 'old');
+    CREATE TABLE sites (
+      id TEXT PRIMARY KEY, name TEXT NOT NULL, url TEXT NOT NULL, domain TEXT NOT NULL,
+      environment TEXT NOT NULL, description TEXT, status TEXT NOT NULL,
+      verification_status TEXT NOT NULL, created_at TEXT NOT NULL,
+      updated_at TEXT NOT NULL, last_scan_at TEXT, verified_at TEXT,
+      verification_method TEXT, verified_hostname TEXT
+    );
+    CREATE TABLE site_integrations (
+      id TEXT PRIMARY KEY, site_id TEXT NOT NULL, integration_type TEXT NOT NULL,
+      credential_hash TEXT NOT NULL, credential_prefix TEXT NOT NULL,
+      status TEXT NOT NULL, agent_version TEXT, created_at TEXT NOT NULL,
+      last_seen_at TEXT, revoked_at TEXT
+    );
+    CREATE TABLE telemetry_events (
+      id INTEGER PRIMARY KEY, site_id TEXT NOT NULL, integration_id TEXT NOT NULL,
+      event_id TEXT NOT NULL, event_type TEXT NOT NULL, timestamp TEXT NOT NULL,
+      http_method TEXT NOT NULL, route TEXT NOT NULL, status_code INTEGER NOT NULL,
+      duration_ms REAL NOT NULL, response_size INTEGER NOT NULL,
+      source_ip_hash TEXT, source_ip_masked TEXT, user_agent TEXT,
+      received_at TEXT NOT NULL, source_ip_kind TEXT NOT NULL DEFAULT 'unknown',
+      source TEXT NOT NULL DEFAULT 'application_agent'
+    );
+    INSERT INTO sites (
+      id, name, url, domain, environment, description, status,
+      verification_status, created_at, updated_at, verified_at,
+      verification_method, verified_hostname
+    ) VALUES (
+      'preserved-site', 'Preservado', 'https://preserved.example.test/',
+      'preserved.example.test', 'production', NULL, 'active', 'verified',
+      '2026-01-01', '2026-01-01', '2026-01-01', 'dns_txt', 'preserved.example.test'
+    );
+    INSERT INTO site_integrations VALUES (
+      'preserved-integration', 'preserved-site', 'node_express',
+      'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      'qro_test', 'connected', '1.0.0', '2026-01-01', '2026-01-02', NULL
+    );
+    INSERT INTO telemetry_events (
+      site_id, integration_id, event_id, event_type, timestamp,
+      http_method, route, status_code, duration_ms, response_size, received_at
+    ) VALUES (
+      'preserved-site', 'preserved-integration', 'preserved-event', 'http.request',
+      '2026-01-02', 'GET', '/', 200, 1, 0, '2026-01-02'
+    );
+  `);
+  runMigrations(versionSixDatabase);
+  assert.equal((versionSixDatabase.prepare("SELECT COUNT(*) AS count FROM site_integrations").get() as { count: number }).count, 1);
+  assert.equal((versionSixDatabase.prepare("SELECT COUNT(*) AS count FROM telemetry_events").get() as { count: number }).count, 1);
+  assert.ok(versionSixDatabase
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'security_events'")
+    .get());
+  versionSixDatabase.close();
 });

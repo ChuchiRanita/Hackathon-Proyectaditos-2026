@@ -1,0 +1,13 @@
+{
+  "name": "@qro-sentinel/node-agent",
+  "version": "1.1.0",
+  "description": "Small in-process HTTP telemetry agent for QRO Sentinel",
+  "main": "index.js",
+  "type": "commonjs",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.cjs"
+  }
+}

@@ -22,6 +22,13 @@ export const errorHandler: ErrorRequestHandler = (
       ? error.status
       : 500;
 
+  if (statusCode === 413) {
+    response.status(413).json({
+      error: "La solicitud excede el tamaño máximo permitido."
+    });
+    return;
+  }
+
   if (statusCode < 500) {
     response.status(statusCode).json({ error: "La solicitud no es válida." });
     return;

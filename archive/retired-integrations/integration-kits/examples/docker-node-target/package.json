@@ -1,0 +1,12 @@
+{
+  "name": "qro-sentinel-docker-target-lab",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Controlled Node.js application used to demonstrate the QRO Sentinel in-process agent in Docker",
+  "scripts": {
+    "start": "node src/server.cjs"
+  },
+  "dependencies": {
+    "@qro-sentinel/node-agent": "file:../../node-agent"
+  }
+}

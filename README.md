@@ -1,34 +1,29 @@
 # QRO Sentinel
 
-Base inicial de una plataforma externa para administrar y monitorear la seguridad
-de varios sitios institucionales. No es un portal gubernamental.
+QRO Sentinel administra y monitorea sitios institucionales. No es un portal
+gubernamental. El monitoreo se ejecuta desde el backend central y solo consulta
+sitios activos con propiedad verificada mediante DNS TXT.
 
 ## Requisitos
 
-- Node.js 20.19+ o 22.12+ (se recomienda una versión LTS compatible).
-- npm 10 o superior.
+- Node.js 20.19+ o 22.12+.
+- npm 10+.
 
-SQLite se ejecuta localmente como una base de datos en archivo; no requiere
-instalar ni configurar un servidor de base de datos.
+SQLite se ejecuta en un archivo local. No requiere instalar un servidor de base
+de datos.
 
-## Ejecutar en Windows
+## Iniciar en Windows
 
-Abre PowerShell en la carpeta del proyecto y ejecuta:
+Abre PowerShell en la carpeta del proyecto:
 
 ```powershell
 npm install
 npm run dev
 ```
 
-La interfaz estará disponible en <http://localhost:5173> y el API en
-<http://localhost:3001>. El comando de desarrollo inicia ambos procesos; usa
-`Ctrl+C` para detenerlos.
-
-El API abre o crea `data/qro-sentinel.sqlite` al iniciar y crea la tabla `sites`
-si aún no existe. Las migraciones versionadas actualizan la base existente sin
-reemplazar los registros. Los sitios activos o marcados como verificados por
-versiones anteriores, pero sin evidencia DNS registrada, vuelven a pendiente de
-verificación. Los datos permanecen en ese archivo al reiniciar.
+La interfaz estará en <http://localhost:5173> y la API en
+<http://localhost:3001>. El backend crea o actualiza `data/qro-sentinel.sqlite`
+mediante migraciones incrementales. Los datos se conservan al reiniciar.
 
 ## Comprobar el API
 
@@ -55,15 +50,16 @@ API y a SQLite.
 La interfaz permite registrar, buscar, filtrar, editar, pausar/reactivar y
 eliminar sitios. Todos los registros nuevos quedan pendientes de verificación.
 La propiedad se puede comprobar mediante un registro DNS TXT antes de habilitar
-futuros análisis. Esta versión no ejecuta análisis de seguridad ni realiza
-solicitudes HTTP a los sitios registrados.
+futuros análisis. El monitoreo externo solo consulta sitios activos con
+propiedad DNS verificada; consulta la sección de monitoreo para sus límites.
 
 ### Roles y acceso
 
 Las cuentas con correo verificado que coincidan con `VITE_ADMIN_EMAILS` o
 `VITE_ADMIN_DOMAINS` en `apps/frontend/.env` reciben el rol **Administrador**.
 Las demás cuentas verificadas reciben el rol **Ciudadano** y solo ven el
-analizador de enlaces. Las listas aceptan varios valores separados por comas.
+analizador de protección ciudadana. Las listas aceptan varios valores separados
+por comas.
 
 El frontend oculta la administración a ciudadanos y el API valida también el
 token de Firebase y los permisos para todas las rutas `/api/sites`. Configura
@@ -113,53 +109,143 @@ estas variables en PowerShell **antes de iniciar** `npm run dev`:
 ```powershell
 $env:SENTINEL_DEMO_MODE = "true"
 $env:SENTINEL_DEMO_TARGETS = "http://localhost:5173,http://127.0.0.1:5173"
+$env:NODE_ENV = "development"
+$env:SENTINEL_LAB_MODE = "true"
 npm run dev
 ```
 
-Solo se habilitan como `demo_only` las URL que coinciden exactamente con los
-destinos locales configurados. El modo demo no verifica dominios mediante DNS y
-no debe habilitarse en producción. Para desactivarlo, establece
-`SENTINEL_DEMO_MODE` en `false` y reinicia el backend.
+Security Lab no aparece en la navegación. Se abre con cinco clics rápidos sobre
+el logotipo o con `Ctrl+Shift+L`. El backend también exige `NODE_ENV=development`,
+`SENTINEL_LAB_MODE=true` y una conexión local. En producción debe usarse
+`NODE_ENV=production`; el laboratorio entonces rechaza sus solicitudes.
 
-Variables:
+## Sitios y verificación
 
-- `SENTINEL_DEMO_MODE`: `true` para habilitar el modo de laboratorio; por
-  defecto `false`.
-- `SENTINEL_DEMO_TARGETS`: lista separada por comas de orígenes HTTP locales
-  exactos autorizados; por defecto está vacía.
-- `SQLITE_DATABASE_PATH`: ruta opcional al archivo SQLite; por defecto
-  `data/qro-sentinel.sqlite`.
+El panel conserva el CRUD de sitios, la gestión de estados y la verificación de
+propiedad DNS TXT.
 
-Para ejecutar las pruebas automatizadas de CRUD, validación, migraciones y
-verificación:
+1. Abre los detalles de un sitio y genera un desafío.
+2. Crea el registro TXT indicado en el proveedor DNS.
+3. Espera la propagación y pulsa **Verificar ahora**.
+
+El token se muestra al generarlo y el backend aplica límites a los desafíos y
+verificaciones. El modo demostrativo de sitios locales es independiente de la
+verificación DNS y no autoriza el monitoreo externo.
+
+## Monitoreo externo
+
+La sección **Monitoreo** realiza comprobaciones HEAD y usa GET limitado solo
+cuando HEAD no es compatible. Revisa disponibilidad, latencia, código HTTP,
+HTTPS/TLS, expiración del certificado, encabezados de seguridad, DNS y
+redirecciones.
+
+- Intervalo predeterminado: 10 minutos; mínimo: 5 minutos.
+- Timeout total por comprobación: 5 segundos.
+- Una comprobación simultánea por sitio; botón manual con límite de frecuencia.
+- Solo sitios activos cuya verificación DNS TXT sigue coincidiendo con el
+  dominio registrado.
+- Se resuelve DNS antes de conectar, se bloquean IP privadas/reservadas y la
+  conexión usa la dirección pública validada. Solo se permiten puertos web
+  estándar.
+- No se siguen redirecciones a otro dominio ni se envían credenciales,
+  formularios o cuerpos de solicitud.
+- Una respuesta 403 o 429 se conserva y suspende los checks automáticos durante
+  una hora. No se evaden límites.
+
+El intervalo automático puede configurarse con
+`SENTINEL_MONITOR_INTERVAL_MINUTES`; valores menores a 5 se limitan a 5. El
+monitor mide únicamente comprobaciones externas: no observa todas las
+solicitudes recibidas por el sitio y no confirma por sí solo fuerza bruta ni
+DDoS.
+
+Rutas principales:
+
+- `GET /api/monitoring/sites`
+- `POST /api/monitoring/sites/:siteId/check`
+- `GET /api/monitoring/sites/:siteId/history`
+- `GET /api/incidents`
+- `GET /api/incidents/:id`
+- `PATCH /api/incidents/:id/status`
+
+## Centro de incidentes y detección
+
+El motor determinista procesa eventos normalizados y agrupa hallazgos por sitio
+y regla. Incluye indicadores de disponibilidad, DNS, TLS y encabezados para
+monitoreo externo, además de reglas sintéticas de fuerza bruta, inundación HTTP,
+reconocimiento de rutas, abuso de API y anomalías de trámites.
+
+Los incidentes conservan cronología, evidencias, confianza, impacto potencial y
+mitigaciones recomendadas. Las recomendaciones no bloquean IP ni modifican
+servidores. La interfaz identifica claramente los datos simulados y permite
+filtrar por origen y severidad.
+
+## Security Lab
+
+El laboratorio genera cinco escenarios ficticios dentro de Sentinel. No lanza
+ataques, no genera solicitudes a dominios públicos y no modifica datos de los
+sitios. Todos los eventos usan el mismo almacenamiento y motor de detección que
+los hallazgos externos, pero quedan marcados `source=simulation` y
+`simulated=true`.
+
+El escenario de trámites usa únicamente `TRM-DEMO-2026-000184` y `CIUDADANO
+DEMO`. La leyenda **CONTENCIÓN SIMULADA** no representa una acción real. El
+botón de limpieza elimina exclusivamente eventos e incidentes simulados.
+
+Esta versión no tiene autenticación administrativa. El laboratorio se limita
+al modo de desarrollo y a conexiones locales, pero **no expongas el panel ni las
+rutas administrativas a Internet o redes no confiables** hasta implementar
+autenticación de administradores o aislar el servicio detrás de controles
+equivalentes.
+
+## Protección ciudadana
+
+El analizador revisa señales locales de riesgo y realiza una comprobación HTTP
+limitada con destinos públicos, puertos web estándar y redirecciones solo al
+mismo dominio. Bloquea direcciones privadas y reservadas. No confirma por sí
+solo que un enlace sea seguro. El análisis de capturas es opcional: configura
+`AI_API_KEY` en `apps/backend/.env`; las imágenes PNG, JPG y WEBP se envían a
+Google Gemini. La ruta de análisis acepta solicitudes de hasta 10 MiB. Las
+rutas requieren una sesión Firebase con correo verificado y tienen límites de
+frecuencia.
+
+## Base de datos e historial heredado
+
+La migración 7 crea `site_monitor_state`, `site_monitor_checks`,
+`security_events` y `security_incidents`, con índices para consultas por sitio,
+fecha, tipo, severidad, simulación e incidente.
+
+Las migraciones 1–6 y las tablas históricas `site_integrations` y
+`telemetry_events` se conservan sin cambios destructivos. El agente, sus
+adaptadores, las rutas de ingestión y el dashboard anterior ya no están
+montados; el código previo se preserva en [archive/](./archive/README.md).
+
+## Pruebas y compilación
 
 ```powershell
 npm test
+npm run build
 ```
 
-## Estructura
+Las pruebas nuevas usan servidores HTTP locales controlados y no consultan
+dominios externos. Cubren reglas de detección, escenarios del laboratorio,
+bloqueo de destinos privados, redirecciones, timeouts, límites de respuesta,
+asociación de eventos, suspensión por 429 y limpieza aislada de simulaciones.
 
-```text
-apps/
-  backend/
-    src/
-      config/       # SQLite y migraciones versionadas
-      errors/       # Errores HTTP de la aplicación
-      sites/        # Validación, lógica, tipos y persistencia de sitios
-      middleware/   # Manejo de errores
-      routes/       # Endpoints HTTP
-      app.ts        # Configuración de Express
-      server.ts     # Inicio y cierre del servidor
-  frontend/
-    src/
-      components/   # Componentes de interfaz
-      services/     # Comunicación con el API
-      styles/       # Estilos globales y de la aplicación
-      App.tsx
-      main.tsx
-```
+## Variables de entorno
 
-## Comandos
+- `SQLITE_DATABASE_PATH`: ruta opcional de SQLite; por defecto
+  `data/qro-sentinel.sqlite`.
+- `SENTINEL_MONITOR_INTERVAL_MINUTES`: frecuencia automática; por defecto 10 y
+  mínimo 5.
+- `SENTINEL_HTTP_FLOOD_THRESHOLD` y `SENTINEL_HTTP_FLOOD_MULTIPLIER`: umbral
+  absoluto y multiplicador frente al promedio histórico para la regla de
+  incremento HTTP.
+- `SENTINEL_LAB_MODE`: debe ser `true` junto a `NODE_ENV=development` para abrir
+  Security Lab desde localhost.
+- `AI_API_KEY`: clave opcional de Google Gemini para analizar capturas en la
+  vista de protección ciudadana.
+- `SENTINEL_DEMO_MODE` y `SENTINEL_DEMO_TARGETS`: controles del modo demostrativo
+  local existente; no verifican ni habilitan el monitoreo de un dominio.
 
-- `npm run dev`: inicia frontend y backend en modo desarrollo.
-- `npm run build`: compila ambos workspaces.
+No se requieren agentes Node.js, Docker, Docker Compose ni cPanel para ejecutar
+el flujo actual; Gemini es opcional para analizar capturas.
