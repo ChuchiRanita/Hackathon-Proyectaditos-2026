@@ -3,6 +3,7 @@ import { Router, type Request } from "express";
 import { ApiError } from "../errors/api-error";
 import { database } from "../config/database";
 import { createRateLimiter } from "../middleware/rate-limiter";
+import { requireAdmin } from "../middleware/require-admin";
 import { getSiteById } from "../sites/sites-repository";
 import { clearSimulations } from "../security/security-events-service";
 import { countSimulatedEvents, listSimulatedEvents, runSecurityScenario, securityLabScenarios } from "../security/security-lab-service";
@@ -38,6 +39,7 @@ securityLabRouter.use((request, _response, next) => {
     next(error);
   }
 });
+securityLabRouter.use(requireAdmin);
 
 const scenarioRateLimit = createRateLimiter({
   maximumRequests: 10,

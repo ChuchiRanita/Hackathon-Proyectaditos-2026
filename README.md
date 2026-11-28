@@ -166,6 +166,7 @@ Rutas principales:
 - `GET /api/incidents`
 - `GET /api/incidents/:id`
 - `PATCH /api/incidents/:id/status`
+- `POST /api/incidents/executive-report`
 
 ## Centro de incidentes y detección
 
@@ -179,6 +180,18 @@ mitigaciones recomendadas. Las recomendaciones no bloquean IP ni modifican
 servidores. La interfaz identifica claramente los datos simulados y permite
 filtrar por origen y severidad.
 
+El botón **Generar informe ejecutivo** usa la clave `AI_API_KEY` del backend y
+respeta los filtros actuales de origen y severidad. Requiere una sesión Firebase
+verificada autorizada como administradora por el backend, limita la generación
+a cinco informes por hora y procesa hasta 200 incidentes por solicitud. A Gemini
+solo se envían categorías, reglas, severidades, cantidades, confianza, fechas y
+mitigaciones agregadas; no se envían nombres de sitios, evidencias ni eventos en
+bruto. El riesgo se deriva de la severidad registrada y las simulaciones
+permanecen separadas. Revisa el resultado antes de usarlo para tomar decisiones.
+Si Gemini devuelve contenido incompleto o no estructurado, Sentinel presenta un
+informe determinista local con una advertencia visible, en vez de confundirlo
+con un informe generado por IA.
+
 ## Security Lab
 
 El laboratorio genera cinco escenarios ficticios dentro de Sentinel. No lanza
@@ -191,11 +204,12 @@ El escenario de trámites usa únicamente `TRM-DEMO-2026-000184` y `CIUDADANO
 DEMO`. La leyenda **CONTENCIÓN SIMULADA** no representa una acción real. El
 botón de limpieza elimina exclusivamente eventos e incidentes simulados.
 
-Esta versión no tiene autenticación administrativa. El laboratorio se limita
-al modo de desarrollo y a conexiones locales, pero **no expongas el panel ni las
-rutas administrativas a Internet o redes no confiables** hasta implementar
-autenticación de administradores o aislar el servicio detrás de controles
-equivalentes.
+El laboratorio requiere una sesión Firebase válida de una cuenta incluida en
+`ADMIN_EMAILS` o `ADMIN_DOMAINS`, además de `NODE_ENV=development`,
+`SENTINEL_LAB_MODE=true` y una conexión local. Configura la misma allowlist del
+lado del frontend mediante `VITE_ADMIN_EMAILS` o `VITE_ADMIN_DOMAINS` para que
+las cuentas no autorizadas tampoco puedan abrir la interfaz. No expongas el
+panel ni las rutas administrativas a redes no confiables.
 
 ## Protección ciudadana
 
@@ -204,8 +218,9 @@ limitada con destinos públicos, puertos web estándar y redirecciones solo al
 mismo dominio. Bloquea direcciones privadas y reservadas. No confirma por sí
 solo que un enlace sea seguro. El análisis de capturas es opcional: configura
 `AI_API_KEY` en `apps/backend/.env`; las imágenes PNG, JPG y WEBP se envían a
-Google Gemini. La ruta de análisis acepta solicitudes de hasta 10 MiB. Las
-rutas requieren una sesión Firebase con correo verificado y tienen límites de
+Google Gemini. La misma clave habilita los informes ejecutivos del centro de
+incidentes. La ruta de análisis acepta solicitudes de hasta 10 MiB. Las rutas
+requieren una sesión Firebase con correo verificado y tienen límites de
 frecuencia.
 
 ## Base de datos e historial heredado
@@ -243,7 +258,7 @@ asociación de eventos, suspensión por 429 y limpieza aislada de simulaciones.
 - `SENTINEL_LAB_MODE`: debe ser `true` junto a `NODE_ENV=development` para abrir
   Security Lab desde localhost.
 - `AI_API_KEY`: clave opcional de Google Gemini para analizar capturas en la
-  vista de protección ciudadana.
+  vista de protección ciudadana y generar informes ejecutivos de incidentes.
 - `SENTINEL_DEMO_MODE` y `SENTINEL_DEMO_TARGETS`: controles del modo demostrativo
   local existente; no verifican ni habilitan el monitoreo de un dominio.
 

@@ -58,12 +58,13 @@ export default function App() {
     function handleShortcut(event: KeyboardEvent) {
       if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === "l") {
         event.preventDefault();
+        if (!usuario || !esAdministrador(usuario)) return;
         setVista((current) => (current === "lab" ? "sitios" : "lab"));
       }
     }
     window.addEventListener("keydown", handleShortcut);
     return () => window.removeEventListener("keydown", handleShortcut);
-  }, []);
+  }, [usuario]);
 
   if (cargandoSesion) {
     return null;
@@ -75,8 +76,7 @@ export default function App() {
 
   const rol = esAdministrador(usuario) ? "Administrador" : "Ciudadano";
   const puedeAdministrar = rol === "Administrador";
-  const vistaActual: VistaActiva =
-    !puedeAdministrar && vista !== "lab" ? "proteccion" : vista;
+  const vistaActual: VistaActiva = puedeAdministrar ? vista : "proteccion";
 
   const esProteccion = vistaActual === "proteccion";
   const esMonitoreo = vistaActual === "monitoreo";
@@ -94,8 +94,10 @@ export default function App() {
           : { count: 1, lastAt: currentTime };
       if (logoClicks.current.count >= 5) {
         logoClicks.current = { count: 0, lastAt: 0 };
-        setVista("lab");
-        return;
+        if (puedeAdministrar) {
+          setVista("lab");
+          return;
+        }
       }
     }
     setVista(puedeAdministrar ? "sitios" : "proteccion");

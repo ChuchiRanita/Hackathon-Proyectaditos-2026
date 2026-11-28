@@ -1,21 +1,54 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
+import { createServer } from "node:http";
 import { after, before, test } from "node:test";
 import type { Server } from "node:http";
+import { exportJWK, generateKeyPair, SignJWT } from "jose";
 
 let server: Server;
+let authServer: Server;
 let baseUrl: string;
+let adminToken: string;
+let testPrivateKey: Awaited<ReturnType<typeof generateKeyPair>>["privateKey"];
 let database: typeof import("../config/database")["database"];
 let closeDatabase: () => void;
 let originalNodeEnv: string | undefined;
 let originalLabMode: string | undefined;
+let originalProjectId: string | undefined;
+let originalAdminEmails: string | undefined;
+let originalAdminDomains: string | undefined;
+let originalJwksUrl: string | undefined;
 
 before(async () => {
   process.env.SQLITE_DATABASE_PATH = ":memory:";
   originalNodeEnv = process.env.NODE_ENV;
   originalLabMode = process.env.SENTINEL_LAB_MODE;
+  originalProjectId = process.env.FIREBASE_PROJECT_ID;
+  originalAdminEmails = process.env.ADMIN_EMAILS;
+  originalAdminDomains = process.env.ADMIN_DOMAINS;
+  originalJwksUrl = process.env.FIREBASE_AUTH_JWKS_URL;
   process.env.NODE_ENV = "development";
   process.env.SENTINEL_LAB_MODE = "true";
+  process.env.FIREBASE_PROJECT_ID = "qro-sentinel-lab-test";
+  process.env.ADMIN_EMAILS = "admin@queretaro.gob.mx";
+
+  const keyPair = await generateKeyPair("RS256");
+  testPrivateKey = keyPair.privateKey;
+  const publicJwk = await exportJWK(keyPair.publicKey);
+  publicJwk.kid = "test-lab-firebase-key";
+  publicJwk.use = "sig";
+  publicJwk.alg = "RS256";
+  authServer = createServer((_request, response) => {
+    response.setHeader("Content-Type", "application/json");
+    response.end(JSON.stringify({ keys: [publicJwk] }));
+  });
+  authServer.listen(0, "127.0.0.1");
+  await once(authServer, "listening");
+  const authAddress = authServer.address();
+  assert(authAddress && typeof authAddress !== "string");
+  process.env.FIREBASE_AUTH_JWKS_URL =
+    `http://127.0.0.1:${authAddress.port}/.well-known/jwks.json`;
+
   const [{ app }, databaseModule] = await Promise.all([
     import("../app"),
     import("../config/database")
@@ -27,6 +60,7 @@ before(async () => {
   const address = server.address();
   assert(address && typeof address !== "string");
   baseUrl = `http://127.0.0.1:${address.port}`;
+  adminToken = await createIdToken("admin@queretaro.gob.mx");
 
   const now = new Date().toISOString();
   database.prepare(`
@@ -52,15 +86,47 @@ after(async () => {
   await new Promise<void>((resolve, reject) => {
     server.close((error) => error ? reject(error) : resolve());
   });
+  await new Promise<void>((resolve, reject) => {
+    authServer.close((error) => error ? reject(error) : resolve());
+  });
   closeDatabase();
   if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
   else process.env.NODE_ENV = originalNodeEnv;
   if (originalLabMode === undefined) delete process.env.SENTINEL_LAB_MODE;
   else process.env.SENTINEL_LAB_MODE = originalLabMode;
+  if (originalProjectId === undefined) delete process.env.FIREBASE_PROJECT_ID;
+  else process.env.FIREBASE_PROJECT_ID = originalProjectId;
+  if (originalAdminEmails === undefined) delete process.env.ADMIN_EMAILS;
+  else process.env.ADMIN_EMAILS = originalAdminEmails;
+  if (originalAdminDomains === undefined) delete process.env.ADMIN_DOMAINS;
+  else process.env.ADMIN_DOMAINS = originalAdminDomains;
+  if (originalJwksUrl === undefined) delete process.env.FIREBASE_AUTH_JWKS_URL;
+  else process.env.FIREBASE_AUTH_JWKS_URL = originalJwksUrl;
 });
 
+async function createIdToken(email: string): Promise<string> {
+  return new SignJWT({ email, email_verified: true })
+    .setProtectedHeader({ alg: "RS256", kid: "test-lab-firebase-key" })
+    .setIssuer("https://securetoken.google.com/qro-sentinel-lab-test")
+    .setAudience("qro-sentinel-lab-test")
+    .setSubject(email)
+    .setIssuedAt()
+    .setExpirationTime("5m")
+    .sign(testPrivateKey);
+}
+
+async function labFetch(
+  path: string,
+  init?: RequestInit,
+  token: string | null = adminToken
+): Promise<Response> {
+  const headers = new Headers(init?.headers);
+  if (token) headers.set("Authorization", `Bearer ${token}`);
+  return fetch(`${baseUrl}${path}`, { ...init, headers });
+}
+
 async function runScenario(id: string) {
-  const response = await fetch(`${baseUrl}/api/lab/scenarios/${id}/run`, {
+  const response = await labFetch(`/api/lab/scenarios/${id}/run`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ site_id: "lab-site" })
@@ -81,7 +147,12 @@ async function runScenario(id: string) {
 }
 
 test("Security Lab solo se habilita localmente y genera los cinco escenarios por el motor compartido", async () => {
-  const statusResponse = await fetch(`${baseUrl}/api/lab/status`);
+  const unauthenticated = await labFetch("/api/lab/status", undefined, null);
+  assert.equal(unauthenticated.status, 401);
+  const citizenToken = await createIdToken("ciudadano@example.com");
+  assert.equal((await labFetch("/api/lab/status", undefined, citizenToken)).status, 403);
+
+  const statusResponse = await labFetch("/api/lab/status");
   assert.equal(statusResponse.status, 200);
 
   const brute = await runScenario("brute-force");
@@ -89,7 +160,7 @@ test("Security Lab solo se habilita localmente y genera los cinco escenarios por
   assert.equal(brute.incidents[0].title, "Posible ataque de fuerza bruta");
   assert.equal(brute.incidents[0].event_count, 30);
   assert.equal(brute.incidents[0].simulated, true);
-  const listedEvents = await (await fetch(`${baseUrl}/api/lab/events`)).json() as {
+  const listedEvents = await (await labFetch("/api/lab/events")).json() as {
     events: Array<{ simulated: boolean }>;
     total_count: number;
   };
@@ -125,10 +196,10 @@ test("Security Lab solo se habilita localmente y genera los cinco escenarios por
   assert.ok(incident.events.every((event) => event.simulated));
 
   process.env.SENTINEL_LAB_MODE = "false";
-  assert.equal((await fetch(`${baseUrl}/api/lab/scenarios`)).status, 403);
+  assert.equal((await labFetch("/api/lab/scenarios")).status, 403);
   process.env.SENTINEL_LAB_MODE = "true";
   process.env.NODE_ENV = "production";
-  assert.equal((await fetch(`${baseUrl}/api/lab/status`)).status, 403);
+  assert.equal((await labFetch("/api/lab/status")).status, 403);
   process.env.NODE_ENV = "development";
 });
 
@@ -143,7 +214,7 @@ test("limpiar simulaciones conserva los eventos reales", async () => {
     evidence: { domain: "lab.example.test" }
   }]);
 
-  const response = await fetch(`${baseUrl}/api/lab/simulations`, { method: "DELETE" });
+  const response = await labFetch("/api/lab/simulations", { method: "DELETE" });
   assert.equal(response.status, 200);
   const body = await response.json() as { deleted_events: number };
   assert.ok(body.deleted_events >= 5_500);

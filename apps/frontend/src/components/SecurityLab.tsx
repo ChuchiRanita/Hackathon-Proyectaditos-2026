@@ -16,13 +16,12 @@ import {
   clearLabSimulations,
   fetchLabEvents,
   fetchLabScenarios,
-  fetchSitesForLab,
   runLabScenario,
   type Incident,
   type LabScenario,
   type SecurityEvent
 } from "../services/monitoring";
-import type { Site } from "../services/sites";
+import { fetchSites, type Site } from "../services/sites";
 
 type LabEvent = SecurityEvent & { site_id: string; event_group_id: string | null };
 
@@ -52,7 +51,7 @@ export function SecurityLab({ onExit }: { onExit: () => void }) {
 
   useEffect(() => {
     let active = true;
-    Promise.all([fetchLabScenarios(), fetchSitesForLab(), fetchLabEvents()])
+    Promise.all([fetchLabScenarios(), fetchSites("", "all"), fetchLabEvents()])
       .then(([nextScenarios, nextSites, labData]) => {
         if (!active) return;
         setScenarios(nextScenarios);

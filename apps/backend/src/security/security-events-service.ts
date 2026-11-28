@@ -239,6 +239,41 @@ export function listIncidents(
   database: Database.Database,
   filters: { simulated?: boolean; severity?: EventSeverity; status?: string; siteId?: string; limit?: number }
 ): SecurityIncident[] {
+  const { where, values } = incidentWhere(filters);
+  const limit = Math.min(200, Math.max(1, filters.limit ?? 100));
+  const rows = database.prepare(`
+    SELECT incident.*, COALESCE(sites.name, incident.site_name) AS site_name
+    FROM security_incidents AS incident
+    LEFT JOIN sites ON sites.id = incident.site_id
+    ${where}
+    ORDER BY incident.updated_at DESC
+    LIMIT ?
+  `).all(...values, limit) as IncidentRow[];
+  return rows.map((row) => ({
+    ...row,
+    simulated: row.simulated === 1,
+    evidence: parseJson<Record<string, unknown>>(row.evidence_json),
+    recommended_mitigation: parseJson<string[]>(row.recommended_mitigation)
+  }));
+}
+
+export function countIncidents(
+  database: Database.Database,
+  filters: { simulated?: boolean; severity?: EventSeverity; status?: string; siteId?: string }
+): number {
+  const { where, values } = incidentWhere(filters);
+  const result = database.prepare(`
+    SELECT COUNT(*) AS count FROM security_incidents AS incident ${where}
+  `).get(...values) as { count: number };
+  return result.count;
+}
+
+function incidentWhere(filters: {
+  simulated?: boolean;
+  severity?: EventSeverity;
+  status?: string;
+  siteId?: string;
+}): { where: string; values: Array<string | number> } {
   const conditions: string[] = [];
   const values: Array<string | number> = [];
   if (filters.simulated !== undefined) {
@@ -257,22 +292,10 @@ export function listIncidents(
     conditions.push("incident.site_id = ?");
     values.push(filters.siteId);
   }
-  const where = conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
-  const limit = Math.min(200, Math.max(1, filters.limit ?? 100));
-  const rows = database.prepare(`
-    SELECT incident.*, COALESCE(sites.name, incident.site_name) AS site_name
-    FROM security_incidents AS incident
-    LEFT JOIN sites ON sites.id = incident.site_id
-    ${where}
-    ORDER BY incident.updated_at DESC
-    LIMIT ?
-  `).all(...values, limit) as IncidentRow[];
-  return rows.map((row) => ({
-    ...row,
-    simulated: row.simulated === 1,
-    evidence: parseJson<Record<string, unknown>>(row.evidence_json),
-    recommended_mitigation: parseJson<string[]>(row.recommended_mitigation)
-  }));
+  return {
+    where: conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "",
+    values
+  };
 }
 
 export function listIncidentEvents(

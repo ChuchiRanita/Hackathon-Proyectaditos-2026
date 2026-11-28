@@ -4,13 +4,18 @@ import {
   CheckCircle2,
   Clock3,
   FileSearch,
+  FileText,
   FlaskConical,
+  LoaderCircle,
+  Sparkles,
   ShieldAlert
 } from "lucide-react";
 import {
   fetchIncident,
   fetchIncidents,
+  generateExecutiveReport,
   updateIncidentStatus,
+  type ExecutiveReport,
   type Incident,
   type IncidentDetail,
   type IncidentStatus,
@@ -41,9 +46,12 @@ export function IncidentCenter() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [updating, setUpdating] = useState(false);
+  const [executiveReport, setExecutiveReport] = useState<ExecutiveReport | null>(null);
+  const [generatingReport, setGeneratingReport] = useState(false);
 
   const refresh = useCallback(async () => {
     setError(null);
+    setExecutiveReport(null);
     try {
       const next = await fetchIncidents({
         simulated: origin === "all" ? undefined : origin === "simulated",
@@ -76,6 +84,24 @@ export function IncidentCenter() {
 
   const realCount = useMemo(() => incidents.filter((incident) => !incident.simulated).length, [incidents]);
   const simulatedCount = incidents.length - realCount;
+
+  async function generateReport() {
+    if (generatingReport || incidents.length === 0) return;
+    setGeneratingReport(true);
+    setError(null);
+    setExecutiveReport(null);
+    try {
+      const report = await generateExecutiveReport({
+        simulated: origin === "all" ? undefined : origin === "simulated",
+        severity: severity === "all" ? undefined : severity
+      });
+      setExecutiveReport(report);
+    } catch (reportError) {
+      setError(reportError instanceof Error ? reportError.message : "No se pudo generar el informe ejecutivo.");
+    } finally {
+      setGeneratingReport(false);
+    }
+  }
 
   async function changeStatus(status: Exclude<IncidentStatus, "open">) {
     if (!detail || updating) return;
@@ -110,14 +136,14 @@ export function IncidentCenter() {
 
       <div className="incident-filters">
         <label>Origen
-          <select value={origin} onChange={(event) => setOrigin(event.target.value as OriginFilter)}>
+          <select value={origin} disabled={generatingReport} onChange={(event) => setOrigin(event.target.value as OriginFilter)}>
             <option value="all">Todos</option>
             <option value="real">Reales</option>
             <option value="simulated">Simulados</option>
           </select>
         </label>
         <label>Severidad
-          <select value={severity} onChange={(event) => setSeverity(event.target.value as SeverityFilter)}>
+          <select value={severity} disabled={generatingReport} onChange={(event) => setSeverity(event.target.value as SeverityFilter)}>
             <option value="all">Todas</option>
             <option value="critical">Críticos</option>
             <option value="high">Altos</option>
@@ -126,10 +152,90 @@ export function IncidentCenter() {
             <option value="informational">Informativos</option>
           </select>
         </label>
-        <button className="button button-secondary" type="button" onClick={() => void refresh()}>Actualizar</button>
+        <button className="button button-secondary" type="button" onClick={() => void refresh()} disabled={generatingReport}>
+          <FileSearch size={15} /> Actualizar
+        </button>
+        <button
+          className="button button-primary"
+          type="button"
+          onClick={() => void generateReport()}
+          disabled={loading || incidents.length === 0 || generatingReport}
+        >
+          {generatingReport ? <LoaderCircle className="loading-spinner-icon" size={16} /> : <Sparkles size={16} />}
+          {generatingReport ? "Generando informe..." : "Generar informe ejecutivo"}
+        </button>
       </div>
 
       {error && <div className="sites-error" role="alert"><AlertTriangle size={18} /><span>{error}</span></div>}
+      <p className="executive-report-privacy" aria-live="polite">
+        {generatingReport ? "Generando con Gemini. " : "Al generar el informe, "}
+        solo se envían categorías, reglas, severidades, cantidades, fechas y mitigaciones agregadas;
+        no se envían nombres de sitios, evidencias ni eventos en bruto.
+      </p>
+      {executiveReport && (
+        <section className="executive-report" aria-labelledby="executive-report-title" aria-live="polite">
+          <header className="executive-report-header">
+            <div>
+              <div className="eyebrow">
+                <FileText size={15} />
+                <span>{executiveReport.generation_mode === "gemini" ? "INFORME EJECUTIVO · GEMINI" : "INFORME LOCAL DE RESPALDO"}</span>
+              </div>
+              <h2 id="executive-report-title">Resumen de hallazgos</h2>
+              <p>Generado {formatDate(executiveReport.generated_at)}</p>
+            </div>
+            {executiveReport.simulated_incident_count > 0 && (
+              <span className="simulation-label"><FlaskConical size={13} /> INCLUYE SIMULACIONES</span>
+            )}
+          </header>
+
+          {executiveReport.warning && (
+            <p className="executive-report-warning" role="status">{executiveReport.warning}</p>
+          )}
+
+          <div className="executive-report-counts">
+            <div><span>Incidentes</span><strong>{executiveReport.incident_count}</strong></div>
+            <div><span>Eventos asociados</span><strong>{executiveReport.event_count}</strong></div>
+            <div><span>Reales · monitoreo externo</span><strong>{executiveReport.real_incident_count}</strong></div>
+            <div><span>Simulados</span><strong>{executiveReport.simulated_incident_count}</strong></div>
+          </div>
+
+          <section className="executive-report-section">
+            <h3>Resumen ejecutivo</h3>
+            <p>{executiveReport.executive_summary}</p>
+          </section>
+
+          <section className="executive-report-section">
+            <h3>Amenazas, categorías y riesgo</h3>
+            <div className="executive-threat-list">
+              {executiveReport.threats.map((threat) => (
+                <article className="executive-threat" key={`${threat.attack_type}-${threat.simulated ? "simulated" : "real"}`}>
+                  <div className="executive-threat-heading">
+                    <div>
+                      {threat.simulated && <span className="simulation-label"><FlaskConical size={12} /> SIMULADO</span>}
+                      <span className={`executive-risk executive-risk-${threat.risk}`}>Riesgo {threat.risk}</span>
+                      <h4>{threat.category}</h4>
+                    </div>
+                    <span>{threat.incident_count} incidente(s) · {threat.event_count} evento(s)</span>
+                  </div>
+                  <p>{threat.description}</p>
+                  <p className="executive-threat-sources">
+                    {threat.real_incident_count} real(es) · {threat.simulated_incident_count} simulado(s)
+                  </p>
+                  <h5>Mitigaciones recomendadas</h5>
+                  <ul>{threat.mitigations.map((mitigation) => <li key={mitigation}>{mitigation}</li>)}</ul>
+                </article>
+              ))}
+            </div>
+          </section>
+
+          <section className="executive-report-section">
+            <h3>Recomendaciones generales</h3>
+            <ul>{executiveReport.general_recommendations.map((recommendation) => <li key={recommendation}>{recommendation}</li>)}</ul>
+          </section>
+
+          <p className="executive-report-caveat">{executiveReport.caveat}</p>
+        </section>
+      )}
       {loading && incidents.length === 0 ? (
         <div className="sites-loading"><span className="loading-spinner" /><span>Cargando incidentes...</span></div>
       ) : incidents.length === 0 ? (

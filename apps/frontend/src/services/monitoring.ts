@@ -1,4 +1,5 @@
 import type { Site } from "./sites";
+import { auth } from "../config/firebase";
 
 export type Severity = "informational" | "low" | "medium" | "high" | "critical";
 export type IncidentStatus = "open" | "acknowledged" | "resolved";
@@ -72,6 +73,31 @@ export interface IncidentDetail extends Incident {
   events_truncated: boolean;
 }
 
+export interface ExecutiveReport {
+  generation_mode: "gemini" | "deterministic_fallback";
+  warning: string | null;
+  generated_at: string;
+  incident_count: number;
+  event_count: number;
+  real_incident_count: number;
+  simulated_incident_count: number;
+  executive_summary: string;
+  threats: Array<{
+    attack_type: string;
+    category: string;
+    simulated: boolean;
+    risk: "alto" | "medio" | "bajo";
+    incident_count: number;
+    event_count: number;
+    real_incident_count: number;
+    simulated_incident_count: number;
+    description: string;
+    mitigations: string[];
+  }>;
+  general_recommendations: string[];
+  caveat: string;
+}
+
 export interface MonitorHistory extends ProbeResult {
   id: string;
   site_id: string;
@@ -119,6 +145,21 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>;
 }
 
+async function authenticatedLabRequest<T>(path: string, init?: RequestInit): Promise<T> {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error("Inicia sesión con una cuenta administradora para usar Security Lab.");
+  }
+  const token = await user.getIdToken();
+  return request<T>(path, {
+    ...init,
+    headers: {
+      ...init?.headers,
+      Authorization: `Bearer ${token}`
+    }
+  });
+}
+
 export function fetchMonitoredSites() {
   return request<MonitoredSite[]>("/api/monitoring/sites");
 }
@@ -152,28 +193,37 @@ export function updateIncidentStatus(incidentId: string, status: Exclude<Inciden
   });
 }
 
-export function fetchSitesForLab() {
-  return request<Site[]>("/api/sites");
+export async function generateExecutiveReport(filters: { simulated?: boolean; severity?: Severity }) {
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error("Inicia sesión con una cuenta administradora para generar el informe.");
+  }
+  const token = await user.getIdToken();
+  return request<ExecutiveReport>("/api/incidents/executive-report", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    body: JSON.stringify(filters)
+  });
 }
 
 export function fetchLabScenarios() {
-  return request<LabScenario[]>("/api/lab/scenarios");
+  return authenticatedLabRequest<LabScenario[]>("/api/lab/scenarios");
 }
 
 export function fetchLabEvents() {
-  return request<{
+  return authenticatedLabRequest<{
     events: Array<SecurityEvent & { site_id: string; event_group_id: string | null }>;
     total_count: number;
   }>("/api/lab/events?limit=100");
 }
 
 export function runLabScenario(scenarioId: LabScenario["id"], siteId: string) {
-  return request<LabRunResult>(`/api/lab/scenarios/${encodeURIComponent(scenarioId)}/run`, {
+  return authenticatedLabRequest<LabRunResult>(`/api/lab/scenarios/${encodeURIComponent(scenarioId)}/run`, {
     method: "POST",
     body: JSON.stringify({ site_id: siteId })
   });
 }
 
 export function clearLabSimulations() {
-  return request<{ deleted_events: number }>("/api/lab/simulations", { method: "DELETE" });
+  return authenticatedLabRequest<{ deleted_events: number }>("/api/lab/simulations", { method: "DELETE" });
 }
